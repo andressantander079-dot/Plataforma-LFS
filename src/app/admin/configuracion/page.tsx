@@ -6,7 +6,7 @@ import { DEFAULT_LEAGUE_CONFIG } from "@/lib/core/rules/configuracionRules";
 
 export const metadata = {
   title: "Panel de Configuración General • Admin LFS",
-  description: "Configuración integral de la Liga de Fútsal de Ushuaia (identidad, categorías, sponsors, sedes y disciplina).",
+  description: "Configuración integral de la Federación de Voleibol Fueguina (identidad, categorías, sponsors, sedes y disciplina).",
 };
 
 export const dynamic = "force-dynamic";

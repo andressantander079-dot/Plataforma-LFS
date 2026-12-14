@@ -4,9 +4,9 @@ import { obtenerDescargasPublicas } from "@/lib/actions/descargas.actions";
 import { ListaDescargas } from "@/components/descargas/ListaDescargas";
 
 export const metadata: Metadata = {
-  title: "Descargas — Liga de Fútsal de Ushuaia",
+  title: "Descargas — Federación de Voleibol Fueguina",
   description:
-    "Reglamentos, boletines oficiales, formularios y planillas de la Liga de Fútsal de Ushuaia, con historial de versiones siempre disponible.",
+    "Reglamentos, boletines oficiales, formularios y planillas de la Federación de Voleibol Fueguina, con historial de versiones siempre disponible.",
 };
 
 /**

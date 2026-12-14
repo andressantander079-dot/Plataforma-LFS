@@ -38,7 +38,7 @@ export default async function Home() {
             </div>
             <div>
               <h1 className="font-serif text-3xl font-black tracking-tight">
-                Liga de Fútsal de Ushuaia
+                Federación de Voleibol Fueguina
               </h1>
               <p className="text-xs text-slate-300 tracking-widest uppercase">
                 Portal Oficial de Gestión Deportiva • v3.0
@@ -64,7 +64,7 @@ export default async function Home() {
           </div>
           <div className="max-w-2xl relative z-10">
             <h2 className="font-serif text-4xl font-bold mb-4 leading-tight">
-              Bienvenido a la Plataforma LFS
+              Bienvenido a la Plataforma FVF
             </h2>
             <p className="text-slate-300 text-base mb-6 leading-relaxed">
               El sistema integral para la administración de competencias, planteles, pases y planillas digitales de arbitraje del fútsal más austral del mundo.
@@ -197,7 +197,7 @@ export default async function Home() {
       {/* Footer */}
       <footer className="bg-slate-900 text-slate-500 py-8 px-6 text-center text-xs border-t border-slate-800">
         <div className="max-w-7xl mx-auto flex flex-col md:flex-row justify-between items-center gap-4">
-          <p>© 2026 Liga de Fútsal de Ushuaia (LFS). Todos los derechos reservados.</p>
+          <p>© 2026 Federación de Voleibol Fueguina (LFS). Todos los derechos reservados.</p>
           <div className="flex gap-4">
             <a href="#" className="hover:text-white transition">Reglamentos</a>
             <a href="#" className="hover:text-white transition">Políticas de Privacidad</a>

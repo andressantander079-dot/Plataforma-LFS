@@ -18,13 +18,13 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;
   const datos = await obtenerNoticiaPublica(slug);
   if (!datos) {
-    return { title: "Noticia no encontrada — Liga de Fútsal de Ushuaia" };
+    return { title: "Noticia no encontrada — Federación de Voleibol Fueguina" };
   }
   const { noticia } = datos;
   const base = process.env.NEXT_PUBLIC_SITE_URL ?? "";
 
   return {
-    title: `${noticia.titulo} — Liga de Fútsal de Ushuaia`,
+    title: `${noticia.titulo} — Federación de Voleibol Fueguina`,
     description: noticia.resumen,
     openGraph: {
       title: noticia.titulo,

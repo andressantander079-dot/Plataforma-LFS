@@ -436,7 +436,7 @@ function fechaLegible(iso: string): string {
 export function generarTextoConsentimiento(d: DatosConsentimiento): string {
   const lineas: string[] = [
     "DOCUMENTO DE CONFORMIDAD DE TRANSFERENCIA DE JUGADOR/A",
-    "Liga de Fútsal de Ushuaia (LFS)",
+    "Federación de Voleibol Fueguina (LFS)",
     "",
     `En el día de la fecha, el/la jugador/a ${d.jugador}, DNI N° ${d.dni}, confirma que realizará el trámite de ${nombreTramite(d.tipo)} desde el club ${d.clubOrigen} hacia el club ${d.clubDestino}.`,
   ];
@@ -457,7 +457,7 @@ export function generarTextoConsentimiento(d: DatosConsentimiento): string {
     "El/La jugador/a declara:",
     "1. Que realiza esta transferencia de manera libre y voluntaria, en pleno conocimiento de los clubes involucrados y de las condiciones del trámite.",
     "2. Que los datos consignados en este documento son auténticos y que la firma dibujada y la foto del documento de identidad adjuntas le pertenecen.",
-    "3. Que la presente conformidad registrada de forma digital tiene plena validez ante la Liga de Fútsal de Ushuaia."
+    "3. Que la presente conformidad registrada de forma digital tiene plena validez ante la Federación de Voleibol Fueguina."
   );
 
   if (d.tipo === "prestamo") {

@@ -106,7 +106,7 @@ export default function PublicLayout({
 
       {/* Footer Compartido de Rutas Públicas */}
       <footer className="bg-slate-900 text-slate-500 py-6 px-4 text-center text-xs border-t border-slate-800 mt-auto">
-        <p>© 2026 Liga de Fútsal de Ushuaia (LFS). Todos los derechos reservados.</p>
+        <p>© 2026 Federación de Voleibol Fueguina (LFS). Todos los derechos reservados.</p>
       </footer>
     </div>
   );

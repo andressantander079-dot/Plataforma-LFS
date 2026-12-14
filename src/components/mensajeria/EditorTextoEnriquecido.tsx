@@ -393,7 +393,7 @@ export function EditorTextoEnriquecido({
           aria-label="Cuerpo del mensaje"
           onInput={emitirCambio}
           onBlur={emitirCambio}
-          className="prose-lfs px-4 py-3.5 text-sm text-[#1A2A44] outline-none overflow-y-auto"
+          className="prose-fvf px-4 py-3.5 text-sm text-[#1A2A44] outline-none overflow-y-auto"
           style={{ minHeight: alturaMinima, maxHeight: 460 }}
         />
       </div>

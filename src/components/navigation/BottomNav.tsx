@@ -73,7 +73,7 @@ const ITEMS: Record<RolNav, { fijos: ItemNav[]; mas: ItemNav[] }> = {
       { href: "/club/agenda", label: "Agenda", icono: CalendarDays },
       { href: "/club/finanzas", label: "Finanzas y Pagos", icono: Wallet },
       { href: "/club/tribunal", label: "Tribunal", icono: Scale },
-      { href: "/club/mensajeria", label: "Mensajería LFS", icono: MessageSquare },
+      { href: "/club/mensajeria", label: "Mensajería FVF", icono: MessageSquare },
       { href: "/club/estadisticas", label: "Estadísticas", icono: Award },
       { href: "/club/descargas", label: "Descargas", icono: Download },
       { href: "/club/configuracion", label: "Configuración", icono: User },

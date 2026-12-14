@@ -51,7 +51,7 @@ export function ClubSidebar({ clubName, clubStatus, userName, children }: ClubSi
     { name: "Finanzas y Pagos", href: "/club/finanzas", icon: Wallet },
     { name: "Tribunal", href: "/club/tribunal", icon: Scale },
     { name: "Trámites y Pases", href: "/club/tramites", icon: ClipboardList },
-    { name: "Mensajería LFS", href: "/club/mensajeria", icon: MessageSquare },
+    { name: "Mensajería FVF", href: "/club/mensajeria", icon: MessageSquare },
     { name: "Estadísticas", href: "/club/estadisticas", icon: BarChart3 },
     { name: "Descargas", href: "/club/descargas", icon: Download },
     { name: "Configuración", href: "/club/configuracion", icon: Settings },
@@ -105,7 +105,7 @@ export function ClubSidebar({ clubName, clubStatus, userName, children }: ClubSi
 
           {/* Estado de Habilitación */}
           <div className={`px-3 py-2 rounded-xl flex items-center justify-between gap-2 border border-slate-700/50 ${status.className}`}>
-            <span className="text-[10px] font-bold tracking-wide uppercase">Estado LFS:</span>
+            <span className="text-[10px] font-bold tracking-wide uppercase">Estado FVF:</span>
             <span className="text-[10px] font-black flex items-center gap-1">
               <status.Icon className="w-3.5 h-3.5" />
               {status.label}

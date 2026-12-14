@@ -52,7 +52,7 @@ export default async function ArbitroMensajeria() {
           conversacionId={conversacion.id}
           mensajesIniciales={mensajes}
           usuarioActualId={user.id}
-          titulo="Federación LFS"
+          titulo="Federación FVF"
           subtitulo="Colegio de Árbitros — respuesta en tiempo real"
           iniciales="LFS"
         />

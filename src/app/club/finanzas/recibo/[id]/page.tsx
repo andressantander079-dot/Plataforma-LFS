@@ -69,7 +69,7 @@ export default async function ReciboClub({
             tipoCargo: cargo?.tipo ?? "otro",
             monto: Number(pago.monto),
             metodo: pago.metodo,
-            ligaNombre: fiscales?.nombre ?? "Liga de Fútsal de Ushuaia",
+            ligaNombre: fiscales?.nombre ?? "Federación de Voleibol Fueguina",
             ligaCuit: fiscales?.cuit ?? null,
             ligaDomicilio: fiscales?.domicilio ?? null,
           }}

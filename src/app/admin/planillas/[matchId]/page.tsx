@@ -3,10 +3,13 @@ import { redirect } from "next/navigation";
 import { ArrowLeft, FileBadge, Radio } from "lucide-react";
 import { obtenerPlanilla } from "@/lib/actions/planilla.actions";
 import { obtenerPlanillaEnVivo } from "@/lib/actions/planilla-en-vivo.actions";
+import { obtenerEstadisticasPartidoVoley } from "@/lib/actions/voley.actions";
 import { VistaPlanilla } from "@/components/planilla/VistaPlanilla";
 import { BotonAprobarPlanilla } from "@/components/planilla/BotonAprobarPlanilla";
 import { BotonImprimir } from "@/components/planilla/BotonImprimir";
 import { GestionOficiales } from "@/components/planilla-vivo/GestionOficiales";
+import { PlanillaYEstadisticasClub } from "@/components/club/PlanillaYEstadisticasClub";
+import { EstadisticasPartidoVoley } from "@/components/estadisticas/EstadisticasPartidoVoley";
 
 /**
  * PLANILLA DEL PARTIDO (federación) — Paso 7A
@@ -29,8 +32,11 @@ export default async function PlanillaAdmin({
   }
   if (!planilla.esAdmin) redirect("/admin/dashboard");
 
-  // Datos en vivo (oficiales designados) para la gestión del cuerpo arbitral.
-  const vivoRes = await obtenerPlanillaEnVivo(matchId);
+  // Datos en vivo (oficiales designados) y estadísticas FVF del partido.
+  const [vivoRes, estadisticasRes] = await Promise.all([
+    obtenerPlanillaEnVivo(matchId),
+    obtenerEstadisticasPartidoVoley(matchId),
+  ]);
   const vivo = vivoRes.data ?? null;
 
   return (
@@ -69,7 +75,24 @@ export default async function PlanillaAdmin({
         />
       )}
 
-      <VistaPlanilla planilla={planilla} />
+      <PlanillaYEstadisticasClub
+        vistaInicial="planilla"
+        planillaNode={<VistaPlanilla planilla={planilla} />}
+        estadisticasNode={
+          estadisticasRes.ok && estadisticasRes.partido && estadisticasRes.estadisticas ? (
+            <EstadisticasPartidoVoley
+              partido={estadisticasRes.partido}
+              estadisticas={estadisticasRes.estadisticas}
+              miLado={estadisticasRes.miLado ?? null}
+              esAdmin={estadisticasRes.esAdmin}
+            />
+          ) : (
+            <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-sm text-slate-500">
+              Todavía no hay estadísticas individuales registradas para este partido.
+            </div>
+          )
+        }
+      />
     </div>
   );
 }

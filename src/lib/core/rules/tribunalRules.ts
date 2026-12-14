@@ -55,8 +55,10 @@ export const ESTADO_SANCION_UI: Record<
   },
 };
 
-/** Nombres legibles para los motivos históricos del motor automático (7B). */
+/** Nombres legibles para los motivos automáticos (FIVB y compatibilidad histórica). */
 export function motivoLegible(motivo: string): string {
+  if (motivo === "descalificacion") return "Descalificación FIVB (A+R separadas — automática)";
+  if (motivo === "expulsion_set") return "Expulsión de set FIVB (A+R juntas)";
   if (motivo === "roja") return "Roja directa (automática)";
   if (motivo === "acumulacion_amarillas") return "Acumulación de amarillas (automática)";
   return motivo;

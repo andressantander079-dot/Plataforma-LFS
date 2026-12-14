@@ -906,7 +906,7 @@ async function despacharComunicadoInterno(params: {
     .map((p) => ({
       profile_id: p.id,
       email: p.email as string,
-      asunto: `${prefijoPrioridad}${asunto} — Liga de Fútsal de Ushuaia`,
+      asunto: `${prefijoPrioridad}${asunto} — Federación de Voleibol Fueguina`,
       cuerpo_html: cuerpoHtml,
       tipo: "comunicado",
     }));
@@ -1601,7 +1601,7 @@ export async function subirAdjuntoClubAction(formData: FormData) {
 }
 
 /**
- * Envía un mensaje/nota oficial del club hacia la Federación LFS con formato enriquecido,
+ * Envía un mensaje/nota oficial del club hacia la Federación FVF con formato enriquecido,
  * asunto, categoría y adjuntos (o lo programa a futuro). Siempre acepta respuestas.
  */
 export async function enviarMensajeClub(formData: FormData) {

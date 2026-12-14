@@ -50,7 +50,7 @@ const ESPEJO = {
   carpeta: "Reglamentos",
   nombre: "Reglamento Oficial LFS",
   descripcion:
-    "Reglamento oficial de la Liga de Fútsal de Ushuaia. Acá se publica siempre la versión vigente, con su historial completo.",
+    "Reglamento oficial de la Federación de Voleibol Fueguina. Acá se publica siempre la versión vigente, con su historial completo.",
 } as const;
 
 // ---------------------------------------------------------------------------

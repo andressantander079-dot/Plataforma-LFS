@@ -67,12 +67,19 @@ export default function AdminLayout({
         <div className="flex flex-col gap-6">
           {/* Logo / Header */}
           <div className="flex items-center gap-3 border-b border-slate-750 pb-4">
-            <div className="w-9 h-9 bg-[#F97316] rounded-full flex items-center justify-center font-black text-sm text-white">
-              LFS
+            <div className="w-10 h-10 bg-white rounded-full p-1 flex items-center justify-center shadow-md shrink-0 overflow-hidden ring-2 ring-[#F97316]/60">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/logo-fvf.png"
+                alt="Escudo FVF"
+                className="w-full h-full object-contain"
+              />
             </div>
-            <div>
-              <span className="font-serif text-base font-bold block">Panel Admin</span>
-              <span className="text-[10px] text-slate-400 uppercase tracking-widest block -mt-1">Liga Fútsal Ushuaia</span>
+            <div className="min-w-0">
+              <span className="font-serif text-base font-bold block leading-tight">Panel Admin</span>
+              <span className="text-[10px] text-orange-300 font-bold uppercase tracking-widest block">
+                FVF · Tierra del Fuego
+              </span>
             </div>
           </div>
 
@@ -101,7 +108,7 @@ export default function AdminLayout({
               AD
             </div>
             <div>
-              <p className="text-xs font-bold truncate">Administrador LFS</p>
+              <p className="text-xs font-bold truncate">Administrador FVF</p>
               <span className="text-[9px] text-[#F97316] font-bold">Acceso Total</span>
             </div>
           </div>

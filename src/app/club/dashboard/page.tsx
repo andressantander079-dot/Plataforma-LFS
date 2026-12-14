@@ -753,7 +753,7 @@ export default async function ClubDashboard() {
 
       {/* Pie */}
       <p className="text-center text-[10px] text-slate-400 pb-6">
-        Plataforma LFS v3.0 — Si algún dato está incorrecto, reportalo a la federación.
+        Plataforma FVF v3.0 — Si algún dato está incorrecto, reportalo a la federación.
       </p>
     </div>
   );

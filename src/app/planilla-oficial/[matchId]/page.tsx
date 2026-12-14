@@ -115,7 +115,7 @@ export default async function PlanillaOficialPage({
                 Planilla Oficial de Partido
               </h1>
               <p className="text-[11px] text-slate-500 uppercase tracking-widest">
-                Liga de Fútsal de Ushuaia
+                Federación de Voleibol Fueguina
               </p>
             </div>
           </div>

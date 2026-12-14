@@ -14,11 +14,17 @@ const playfairDisplay = Playfair_Display({
   display: "swap",
 });
 
+import { BRAND_FVF } from "@/lib/config/brand";
+
 export const metadata: Metadata = {
-  title: "Plataforma LFS - Liga de Fútsal de Ushuaia",
-  description: "Portal oficial de la Liga de Fútsal de Ushuaia. Gestión de competencias, planteles, resultados, planillas de partido y trámites de pases.",
-  keywords: ["futsal", "ushuaia", "liga lfs", "futbol", "tierradelfuego", "deportes"],
+  title: `${BRAND_FVF.nombreCorto} - ${BRAND_FVF.nombreOficial}`,
+  description: BRAND_FVF.descripcionSeo,
+  keywords: ["voleibol", "voley", "tierra del fuego", "ushuaia", "tolhuin", "rio grande", "fvf", "federacion"],
   manifest: "/manifest.json",
+  icons: {
+    icon: BRAND_FVF.logoUrl,
+    apple: BRAND_FVF.logoUrl,
+  },
 };
 
 export default function RootLayout({

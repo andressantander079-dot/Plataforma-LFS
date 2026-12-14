@@ -314,7 +314,7 @@ export function FormularioFirma9b({
         <span className="text-xs text-slate-700 leading-relaxed">
           <b>Sí, acepto.</b> Leí el documento completo, confirmo que los datos son míos y que la
           firma dibujada y la foto del DNI me pertenecen. Entiendo que esta conformidad digital
-          tiene validez ante la Liga de Fútsal de Ushuaia.
+          tiene validez ante la Federación de Voleibol Fueguina.
         </span>
       </label>
 

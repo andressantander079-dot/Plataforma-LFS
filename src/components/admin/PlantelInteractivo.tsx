@@ -364,7 +364,7 @@ export function PlantelInteractivo({
                         {doc.corto}
                       </th>
                     ))}
-                    <th className="py-3 px-3 text-center">Estado LFS</th>
+                    <th className="py-3 px-3 text-center">Estado FVF</th>
                     <th className="py-3 px-3 text-right">Dictamen Rápido</th>
                   </tr>
                 </thead>
@@ -460,7 +460,7 @@ export function PlantelInteractivo({
                           </td>
                         ))}
 
-                        {/* Estado LFS */}
+                        {/* Estado FVF */}
                         <td className="py-3.5 px-3 text-center">
                           <span
                             title={infoEstado.descripcion}

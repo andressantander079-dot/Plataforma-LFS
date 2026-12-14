@@ -40,7 +40,7 @@ import { PanelRedactarComunicado } from "./PanelRedactarComunicado";
 import { PanelComunicadosAdmin } from "./PanelComunicadosAdmin";
 
 /**
- * PANEL EMPRESARIAL DE MENSAJERÍA DEL ADMIN (Federación LFS)
+ * PANEL EMPRESARIAL DE MENSAJERÍA DEL ADMIN (Federación FVF)
  * Pestañas:
  *  - Conversaciones (Clubes y Árbitros en tiempo real)
  *  - Comunicados (Historial enviado y seguimiento individual de lectura)
@@ -764,8 +764,8 @@ export function MensajeriaAdmin({
                 titulo={seleccionada.nombre}
                 subtitulo={
                   seleccionada.tipoDestino === "arbitro"
-                    ? "Cuerpo arbitral — Liga de Fútsal de Ushuaia"
-                    : "Club afiliado — Liga de Fútsal de Ushuaia"
+                    ? "Cuerpo arbitral — Federación de Voleibol Fueguina"
+                    : "Club afiliado — Federación de Voleibol Fueguina"
                 }
                 iniciales={inicialesDe(seleccionada.nombre)}
                 esAdmin={true}

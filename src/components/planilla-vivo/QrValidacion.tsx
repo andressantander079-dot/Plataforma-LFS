@@ -21,10 +21,10 @@ interface QrValidacionProps {
  */
 export function QrValidacion({
   url,
-  size = 72,
-  logoSrc,
+  size = 84,
+  logoSrc = "/logo-fvf.png",
   descargable = false,
-  nombreArchivo = "qr-validacion.png",
+  nombreArchivo = "qr-validacion-fvf.png",
 }: QrValidacionProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const logoSize = Math.round(size * 0.24);

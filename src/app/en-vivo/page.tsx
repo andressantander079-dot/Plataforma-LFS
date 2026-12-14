@@ -87,7 +87,7 @@ export default async function EnVivoPage() {
             Fútsal en vivo
           </h1>
           <p className="text-slate-300 text-sm mt-1">
-            Liga de Fútsal de Ushuaia · Transmisión minuto a minuto
+            Federación de Voleibol Fueguina · Transmisión minuto a minuto
           </p>
         </div>
       </div>

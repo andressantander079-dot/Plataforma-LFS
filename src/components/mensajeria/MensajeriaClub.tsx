@@ -31,7 +31,7 @@ import { PRIORIDADES_MENSAJE, textoPlanoDeHtml } from "@/lib/core/rules/mensajer
 /**
  * PANEL DE MENSAJERÍA OFICIAL DEL CLUB (Portal Club LFS)
  * Pestañas:
- *  - Chat Oficial (Conversación privada en tiempo real con la Federación LFS)
+ *  - Chat Oficial (Conversación privada en tiempo real con la Federación FVF)
  *  - Programados (Mensajes oficiales agendados para salir en una fecha/hora)
  *  - Borradores (Notas y solicitudes guardadas automáticamente o de forma manual)
  * Botón destacado "Redactar mensaje": abre el compositor empresarial de notas oficiales hacia la liga.
@@ -257,7 +257,7 @@ export function MensajeriaClub({
             conversacionId={conversacionId}
             mensajesIniciales={mensajesIniciales}
             usuarioActualId={usuarioActualId}
-            titulo="Federación LFS"
+            titulo="Federación FVF"
             subtitulo="Administración de la liga — respuesta oficial en tiempo real"
             iniciales="LFS"
           />
@@ -272,7 +272,7 @@ export function MensajeriaClub({
                 Mensajes oficiales programados
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Mensajes agendados para ser entregados automáticamente a la Federación LFS.
+                Mensajes agendados para ser entregados automáticamente a la Federación FVF.
               </p>
             </div>
             <button

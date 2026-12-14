@@ -83,7 +83,7 @@ export default async function EstadisticasPublico({
           Estadísticas
         </h1>
         <p className="text-slate-500 text-sm">
-          Goleadores y disciplina en tiempo real — Liga de Fútsal de Ushuaia
+          Goleadores y disciplina en tiempo real — Federación de Voleibol Fueguina
         </p>
       </div>
 

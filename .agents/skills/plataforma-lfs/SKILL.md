@@ -3,16 +3,17 @@ name: plataforma-lfs
 description: Contexto, arquitectura, estado y flujo de trabajo del proyecto "Plataforma LFS" (Liga de Fútsal de Ushuaia, Argentina) — SaaS de gestión de liga en Next.js 16 + Supabase del usuario Andrés. Usar SIEMPRE que el usuario trabaje sobre este repositorio o mencione Plataforma LFS, la liga de fútsal, pasos numerados del proyecto (Paso 1, 2, ... 9B, 10...), módulos como pases/transferencias, tesorería, planillas, competencias, planteles, mensajería, o pida continuar el proyecto, generar un ZIP de archivos, una guía de instalación o analizar el avance.
 ---
 
-# Plataforma LFS — Liga de Fútsal de Ushuaia
+# Plataforma FVF — Federación de Voleibol Fueguina (ex Plataforma LFS)
 
-SaaS de gestión de liga de fútsal. Usuario: **Andrés** (Ushuaia, Argentina), programador principiante. Responder siempre en **español rioplatense**, tono claro y didáctico, sin jerga innecesaria.
+SaaS de gestión de la **Federación de Voleibol Fueguina (FVF)** con alcance provincial en **Ushuaia, Tolhuin y Río Grande** (Tierra del Fuego, Argentina), mutado desde Plataforma LFS. Usuario: **Andrés** (Ushuaia, Argentina). Responder siempre en **español rioplatense**, tono claro y didáctico, sin jerga innecesaria.
 
 ## Datos clave del proyecto
 
-- **Repo:** https://github.com/andressantander079-dot/Plataforma-LFS.git — rama de trabajo: `feature/31-7-inicio-de-LFS` (TODO se commitea ahí).
+- **Repo:** https://github.com/andressantander079-dot/Plataforma-LFS.git — rama actual de mutación FVF: `feature/14-12-mutacion-a-fvf-27`.
 - **Ruta local del usuario (Windows):** `C:\Users\rocio\OneDrive\Escritorio\Andres\Plataforma LFS`
-- **Stack:** Next.js 16.2.12 (Turbopack) · React 19 · TypeScript 5 · Tailwind 4 · lucide-react · Vitest 4 (`npm test` = `vitest run`) · Supabase (@supabase/ssr, RLS, storage).
-- **Colores de marca:** azul marino `#1A2A44`, naranja `#F97316`. UI en español, mensajes de error amigables ("Cargá la fecha…", "Avisame y lo vemos").
+- **Stack:** Next.js 16 (Turbopack) · React 19 · TypeScript 5 · Tailwind 4 · lucide-react · motion (`motion/react`) · qrcode.react · write-excel-file · Vitest 4 (`npm test` = `vitest run`) · Supabase (`@supabase/ssr`, RLS, storage).
+- **Colores de marca:** azul marino `#1A2A44`, naranja `#F97316`. Escudo oficial: `public/logo-fvf.png`. Clase tipográfica rica: `.prose-fvf` (con alias `.prose-lfs` por compatibilidad).
+- **Deporte y reglas clave:** Voleibol FIVB/FVF — separación estricta por **rama** (`femenino`, `masculino`, `mixto`), formato configurable **Bo3 / Bo5** por torneo y Play-Offs, jerarquía de desempate `compareFederativeStandings` + `AbsoluteTieException`, planilla en vivo con regla automática de salida del Líbero en `Z4`, modal de 5 tipos de punto (Saque/Ace, Bloqueo, Remate, De juego, Error rival) y estadísticas individuales con privacidad estricta de errores propios (solo visibles en la pestaña "De mi equipo").
 
 ## Antes de trabajar: leer referencias
 

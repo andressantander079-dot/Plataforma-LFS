@@ -139,7 +139,7 @@ export function FormularioConfiguracion({
             <input
               name="league_legal_name"
               defaultValue={settings.league_legal_name ?? ""}
-              placeholder="Liga de Fútsal de Ushuaia"
+              placeholder="Federación de Voleibol Fueguina"
               disabled={soloLectura}
               className={CLASE_INPUT}
             />

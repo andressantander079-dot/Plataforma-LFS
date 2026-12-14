@@ -25,7 +25,7 @@ export function ComprobantePase({
       <div className="flex items-center justify-between border-b-2 border-[#1A2A44] pb-4">
         <div>
           <p className="font-serif font-black text-lg text-[#1A2A44] leading-tight">
-            Liga de Fútsal de Ushuaia
+            Federación de Voleibol Fueguina
           </p>
           <p className="text-[10px] text-slate-500 uppercase tracking-wider">
             Comprobante oficial de pase

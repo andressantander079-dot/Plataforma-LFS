@@ -116,7 +116,7 @@ export default async function FixturePublico({
           Fixture
         </h1>
         <p className="text-slate-500 text-sm">
-          Calendario oficial de partidos — Liga de Fútsal de Ushuaia
+          Calendario oficial de partidos — Federación de Voleibol Fueguina
         </p>
       </div>
 

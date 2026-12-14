@@ -56,7 +56,7 @@ import {
 } from "@/lib/core/rules/mensajeriaRules";
 
 /**
- * COMPOSITOR EMPRESARIAL PREMIUM DE COMUNICADOS OFICIALES — Liga de Fútsal de Ushuaia
+ * COMPOSITOR EMPRESARIAL PREMIUM DE COMUNICADOS OFICIALES — Federación de Voleibol Fueguina
  * Incluye:
  *  - Selección individual, por búsqueda o masiva (clubes y árbitros) con chips removibles.
  *  - Asunto, Categorización y Nivel de Importancia (Normal, Importante, Urgente).
@@ -616,7 +616,7 @@ export function PanelRedactarComunicado({
     }
 
     if (modoClub) {
-      setExito("Mensaje oficial enviado correctamente a la Federación LFS.");
+      setExito("Mensaje oficial enviado correctamente a la Federación FVF.");
     } else {
       const enviados = "enviados" in resultado ? Number(resultado.enviados) : 0;
       const emails = "emailsRegistrados" in resultado ? Number(resultado.emailsRegistrados) : 0;
@@ -892,7 +892,7 @@ export function PanelRedactarComunicado({
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-sm font-black text-[#1A2A44]">
-                    Federación LFS — Mesa de Entradas Oficial
+                    Federación FVF — Mesa de Entradas Oficial
                   </span>
                   <span className="text-[10px] font-bold uppercase tracking-wider text-orange-700 bg-orange-100 px-2 py-0.5 rounded-md">
                     Oficial
@@ -1183,7 +1183,7 @@ export function PanelRedactarComunicado({
                     {asunto || "(Sin asunto)"}
                   </h3>
                   <div
-                    className="prose-lfs text-sm text-slate-700 leading-relaxed min-h-[80px]"
+                    className="prose-fvf text-sm text-slate-700 leading-relaxed min-h-[80px]"
                     dangerouslySetInnerHTML={{
                       __html: cuerpoHtml || "<p><em>(Cuerpo vacío)</em></p>",
                     }}
@@ -1444,13 +1444,13 @@ export function PanelRedactarComunicado({
             {enviando
               ? programarEnvio
                 ? "Programando envío…"
-                : "Enviando a Federación LFS…"
+                : "Enviando a Federación FVF…"
               : programarEnvio
                 ? modoClub
                   ? "Confirmar programación de envío"
                   : `Confirmar programación para ${totalSeleccionados} destinatario${totalSeleccionados === 1 ? "" : "s"}`
                 : modoClub
-                  ? "Enviar mensaje oficial a Federación LFS"
+                  ? "Enviar mensaje oficial a Federación FVF"
                   : `Enviar comunicado a ${totalSeleccionados} destinatario${totalSeleccionados === 1 ? "" : "s"}`}
           </button>
         </div>

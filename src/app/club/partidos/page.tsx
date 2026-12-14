@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, Trophy, Calendar, MapPin, ShieldCheck, AlertCircle, Shield, FileDown } from "lucide-react";
+import { ArrowLeft, Trophy, Calendar, MapPin, ShieldCheck, AlertCircle, Shield, FileDown, BarChart3 } from "lucide-react";
 import { createLfsServerClient } from "@/lib/infrastructure/supabase/server";
 import { BotonCerrarSesion } from "@/components/auth/BotonCerrarSesion";
 import { calcularTabla, vallaMenosVencida } from "@/lib/core/competencias/tabla";
@@ -299,11 +299,19 @@ export default async function ClubPartidos() {
                           {estadosPlanilla[p.id]?.status === "aprobada" && (
                             <Link
                               href={`/club/partidos/${p.id}`}
+                              title="Abrir y descargar la Planilla Oficial del partido"
                               className="shrink-0 inline-flex items-center gap-1 text-[10px] font-bold text-green-700 bg-green-50 hover:bg-green-100 border border-green-200 rounded-lg px-2 py-1 transition-colors"
                             >
                               <FileDown className="w-3 h-3" /> Planilla
                             </Link>
                           )}
+                          <Link
+                            href={`/club/partidos/${p.id}?tab=estadisticas`}
+                            title="Ver estadísticas individuales con fotos del partido, de mi equipo y del rival"
+                            className="shrink-0 inline-flex items-center gap-1 text-[10px] font-bold text-[#F97316] bg-orange-50 hover:bg-orange-100 border border-orange-200 rounded-lg px-2 py-1 transition-colors"
+                          >
+                            <BarChart3 className="w-3 h-3" /> Estadísticas
+                          </Link>
                         </li>
                       ))}
                     </ul>

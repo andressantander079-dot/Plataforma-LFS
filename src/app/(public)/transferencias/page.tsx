@@ -4,9 +4,9 @@ import { createLfsServerClient } from "@/lib/infrastructure/supabase/server";
 export const dynamic = "force-dynamic";
 
 export const metadata = {
-  title: "Transferencias • Liga de Fútsal de Ushuaia",
+  title: "Transferencias • Federación de Voleibol Fueguina",
   description:
-    "Pases y transferencias oficiales de la Liga de Fútsal de Ushuaia: todos los movimientos efectivos del mercado.",
+    "Pases y transferencias oficiales de la Federación de Voleibol Fueguina: todos los movimientos efectivos del mercado.",
 };
 
 /**
@@ -43,7 +43,7 @@ export default async function TransferenciasPage() {
           Transferencias
         </h1>
         <p className="text-slate-500 text-xs sm:text-sm mt-1">
-          Mercado de pases oficial de la Liga de Fútsal de Ushuaia. Solo se muestran los pases
+          Mercado de pases oficial de la Federación de Voleibol Fueguina. Solo se muestran los pases
           ya efectivos, confirmados por la liga.
         </p>
       </div>

@@ -40,7 +40,7 @@ export default async function FirmarPase({
     <main className="min-h-screen bg-slate-100 flex items-center justify-center p-4">
       <div className="w-full max-w-2xl flex flex-col gap-4">
         <div className="text-center">
-          <p className="font-serif font-black text-xl text-[#1A2A44]">Liga de Fútsal de Ushuaia</p>
+          <p className="font-serif font-black text-xl text-[#1A2A44]">Federación de Voleibol Fueguina</p>
           <p className="text-[11px] text-slate-400 uppercase tracking-widest">
             Firma online de pase
           </p>
@@ -124,7 +124,7 @@ export default async function FirmarPase({
 
         <p className="text-center text-[10px] text-slate-400 flex items-center justify-center gap-1">
           <ShieldCheck className="w-3.5 h-3.5" />
-          Plataforma LFS — la firma queda registrada con fecha, hora y evidencia.
+          Plataforma FVF — la firma queda registrada con fecha, hora y evidencia.
         </p>
       </div>
     </main>

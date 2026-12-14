@@ -140,7 +140,7 @@ export interface ConfigAuditLogItem {
 // ============================================================================
 
 export const DEFAULT_IDENTITY_CONFIG: LeagueIdentityConfig = {
-  name: "Liga de Fútsal de Ushuaia",
+  name: "Federación de Voleibol Fueguina",
   short_name: "LFS",
   season: "2026",
   slogan: "Portal Oficial de Gestión Deportiva • Ushuaia, Tierra del Fuego",

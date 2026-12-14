@@ -2,7 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { ArrowLeft, ClipboardList, Users } from "lucide-react";
 import { obtenerPlanillaEnVivo } from "@/lib/actions/planilla-en-vivo.actions";
-import { PlanillaEnVivoPanel } from "@/components/planilla-vivo/PlanillaEnVivoPanel";
+import { PlanillaVoleyEnVivo } from "@/components/planilla-vivo/PlanillaVoleyEnVivo";
 import { GateContrasena } from "@/components/planilla-vivo/GateContrasena";
 import { EstadoPlanillaBadge } from "@/components/planilla/VistaPlanilla";
 
@@ -36,7 +36,7 @@ export default async function PlanillaArbitroPage({
         : "Planillero de mesa";
 
   const contenido = (
-    <div className="flex flex-col gap-5 max-w-3xl mx-auto">
+    <div className="flex flex-col gap-5 max-w-[1440px] mx-auto w-full">
       <div className="border-b border-slate-200 pb-4 flex flex-wrap items-center gap-3">
         <Link
           href="/arbitro/designaciones"
@@ -71,7 +71,7 @@ export default async function PlanillaArbitroPage({
         )}
       </div>
 
-      <PlanillaEnVivoPanel planilla={planilla} />
+      <PlanillaVoleyEnVivo planilla={planilla} />
     </div>
   );
 

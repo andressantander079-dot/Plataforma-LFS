@@ -37,7 +37,7 @@ export function ReciboDocumento({ r }: { r: ReciboData }) {
           </div>
           <div>
             <p className="font-serif font-black text-base leading-tight">
-              {r.ligaNombre ?? "Liga de Fútsal de Ushuaia"}
+              {r.ligaNombre ?? "Federación de Voleibol Fueguina"}
             </p>
             {r.ligaCuit && <p className="text-[11px] text-slate-300">CUIT: {r.ligaCuit}</p>}
             {r.ligaDomicilio && (
@@ -92,7 +92,7 @@ export function ReciboDocumento({ r }: { r: ReciboData }) {
 
         <div className="border-t border-dashed border-slate-300 pt-4 flex items-center justify-between">
           <p className="text-[10px] text-slate-400 max-w-[55%]">
-            Comprobante generado automáticamente por la Plataforma LFS al aprobarse el pago.
+            Comprobante generado automáticamente por la Plataforma FVF al aprobarse el pago.
             Válido como constancia de pago ante la liga.
           </p>
           <div className="text-center">

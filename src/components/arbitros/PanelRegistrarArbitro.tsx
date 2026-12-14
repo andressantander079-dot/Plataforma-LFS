@@ -80,7 +80,7 @@ export function PanelRegistrarArbitro({ abierto, onCerrar, niveles }: Props) {
 
   function handleCopiarCredenciales() {
     if (!creadoExito) return;
-    const texto = `Hola ${creadoExito.nombre}, te damos la bienvenida a la Plataforma LFS.\n\nTus credenciales para ingresar como Árbitro son:\n🔗 Ingreso: https://liga-futsal-ushuaia.com/login\n📧 Usuario: ${creadoExito.email}\n🔑 Contraseña: ${creadoExito.pass}\n\n¡Por favor no la compartas!`;
+    const texto = `Hola ${creadoExito.nombre}, te damos la bienvenida a la Plataforma FVF.\n\nTus credenciales para ingresar como Árbitro son:\n🔗 Ingreso: https://liga-futsal-ushuaia.com/login\n📧 Usuario: ${creadoExito.email}\n🔑 Contraseña: ${creadoExito.pass}\n\n¡Por favor no la compartas!`;
     navigator.clipboard.writeText(texto);
     setCopiado(true);
     setTimeout(() => setCopiado(false), 2500);

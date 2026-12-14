@@ -204,7 +204,7 @@ export function PanelComunicadosAdmin({ refresco = 0 }: { refresco?: number }) {
                       Contenido enviado
                     </p>
                     <div
-                      className="prose-lfs text-xs text-slate-700"
+                      className="prose-fvf text-xs text-slate-700"
                       dangerouslySetInnerHTML={{ __html: c.cuerpoHtml }}
                     />
                   </div>

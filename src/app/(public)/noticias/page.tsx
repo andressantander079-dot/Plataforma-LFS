@@ -4,9 +4,9 @@ import { obtenerNoticiasPublicas } from "@/lib/actions/noticias.actions";
 import { TarjetaNoticia } from "@/components/noticias/TarjetaNoticia";
 
 export const metadata: Metadata = {
-  title: "Noticias — Liga de Fútsal de Ushuaia",
+  title: "Noticias — Federación de Voleibol Fueguina",
   description:
-    "Todas las novedades de la Liga de Fútsal de Ushuaia: competencias, anuncios institucionales, tribunal y vida social de los clubes.",
+    "Todas las novedades de la Federación de Voleibol Fueguina: competencias, anuncios institucionales, tribunal y vida social de los clubes.",
 };
 
 /**
@@ -29,7 +29,7 @@ export default async function NoticiasPage() {
           Noticias
         </h2>
         <p className="text-slate-500 text-xs mt-0.5">
-          Novedades oficiales de la Liga de Fútsal de Ushuaia.
+          Novedades oficiales de la Federación de Voleibol Fueguina.
         </p>
       </div>
 

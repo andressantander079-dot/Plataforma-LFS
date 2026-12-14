@@ -132,7 +132,7 @@ export default async function PosicionesPublico({
           Posiciones
         </h1>
         <p className="text-slate-500 text-sm">
-          Tablas oficiales — Liga de Fútsal de Ushuaia
+          Tablas oficiales — Federación de Voleibol Fueguina
         </p>
       </div>
 

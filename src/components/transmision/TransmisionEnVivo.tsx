@@ -270,7 +270,7 @@ export function TransmisionEnVivo({
 
   const compartirWhatsApp = () => {
     const url = typeof window !== "undefined" ? window.location.href : "";
-    const texto = `⚽ ¡Mirá el partido EN VIVO! ${datos.partido.local} vs ${datos.partido.visitante} — Liga de Fútsal de Ushuaia`;
+    const texto = `⚽ ¡Mirá el partido EN VIVO! ${datos.partido.local} vs ${datos.partido.visitante} — Federación de Voleibol Fueguina`;
     window.open(`https://wa.me/?text=${encodeURIComponent(`${texto}\n${url}`)}`, "_blank");
   };
 
@@ -589,7 +589,7 @@ export function TransmisionEnVivo({
               {o.rol === "segundo_arbitro" ? "2do árbitro" : "Planillero"}: {o.nombre}
             </p>
           ))}
-          <p className="mt-2 text-slate-600">Liga de Fútsal de Ushuaia · Transmisión oficial</p>
+          <p className="mt-2 text-slate-600">Federación de Voleibol Fueguina · Transmisión oficial</p>
         </div>
       </div>
     </div>

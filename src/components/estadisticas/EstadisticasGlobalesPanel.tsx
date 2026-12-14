@@ -187,7 +187,7 @@ export function EstadisticasGlobalesPanel({
       const torneo = filtros.torneos.find((t) => t.id === competitionId);
       const sufijo = [torneo?.nombre, temporada].filter(Boolean).join(" - ");
       const nombreArchivo =
-        `estadisticas-lfs${sufijo ? ` - ${sufijo}` : ""}.xlsx`.toLowerCase().replace(/\s+/g, "-");
+        `estadisticas-fvf${sufijo ? ` - ${sufijo}` : ""}.xlsx`.toLowerCase().replace(/\s+/g, "-");
 
       await writeXlsxFile(hojas, { fontFamily: "Arial", fontSize: 11 }).toFile(nombreArchivo);
     } catch {

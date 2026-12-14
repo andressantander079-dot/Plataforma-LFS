@@ -126,7 +126,7 @@ export function VistaPlanilla({ planilla }: { planilla: PlanillaCompleta }) {
         <div className="flex flex-wrap items-center gap-2 mb-3">
           <FileText className="w-5 h-5 text-[#F97316]" />
           <p className="text-[11px] font-black uppercase tracking-wider text-slate-500">
-            Liga de Fútsal de Ushuaia · Planilla oficial de partido
+            Federación de Voleibol Fueguina · Planilla oficial de partido
           </p>
           <span className="ml-auto print:hidden">
             <EstadoPlanillaBadge status={planilla.sheet?.status ?? null} />

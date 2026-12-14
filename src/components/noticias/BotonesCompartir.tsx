@@ -16,7 +16,7 @@ export function BotonesCompartir({ titulo, slug }: { titulo: string; slug: strin
     return `${window.location.origin}/noticias/${slug}`;
   }
 
-  const texto = encodeURIComponent(`${titulo} — Liga de Fútsal de Ushuaia`);
+  const texto = encodeURIComponent(`${titulo} — Federación de Voleibol Fueguina`);
 
   async function compartirNativo() {
     const url = urlCompleta();

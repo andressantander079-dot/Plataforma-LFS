@@ -80,7 +80,7 @@ export default function LoginPage() {
         <div className="text-center flex flex-col items-center gap-2">
           <div className="w-12 h-12 bg-gradient-to-tr from-[#1A2A44] to-[#F97316] rounded-2xl flex items-center justify-center shadow-lg text-white font-serif text-xl font-black">LFS</div>
           <h1 className="font-serif text-2xl font-black text-[#1A2A44]">Iniciar Sesión</h1>
-          <p className="text-slate-400 text-xs">Acceso institucional a la Liga de Fútsal de Ushuaia.</p>
+          <p className="text-slate-400 text-xs">Acceso institucional a la Federación de Voleibol Fueguina.</p>
         </div>
 
         {/* Formulario */}

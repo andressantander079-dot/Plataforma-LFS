@@ -500,7 +500,7 @@ export function PlantelClubInteractivo({
                       <th className="py-2.5 px-2">DNI</th>
                       <th className="py-2.5 px-2">Edad</th>
                       <th className="py-2.5 px-2 text-center">Documentos</th>
-                      <th className="py-2.5 px-2 text-center">Estado LFS</th>
+                      <th className="py-2.5 px-2 text-center">Estado FVF</th>
                       <th className="py-2.5 px-2 text-center">Ficha</th>
                     </tr>
                   </thead>

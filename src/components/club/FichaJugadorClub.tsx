@@ -260,7 +260,7 @@ export function FichaJugadorClub({
           </p>
           <div className="flex items-center gap-2">
             <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${infoEstado.badgeClase}`}>
-              Estado LFS: {infoEstado.label}
+              Estado FVF: {infoEstado.label}
             </span>
             {cantRequeridos < 4 ? (
               <span className="text-[10px] font-bold text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full">

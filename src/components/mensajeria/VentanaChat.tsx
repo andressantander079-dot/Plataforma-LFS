@@ -211,7 +211,7 @@ function TarjetaComunicado({ mensaje, esMio }: { mensaje: Mensaje; esMio: boolea
           </h3>
           {mensaje.body && (
             <div
-              className="prose-lfs text-sm text-slate-700 leading-relaxed"
+              className="prose-fvf text-sm text-slate-700 leading-relaxed"
               // El HTML ya viene sanitizado del servidor (sanitizarHtml)
               dangerouslySetInnerHTML={{ __html: mensaje.body }}
             />
@@ -564,7 +564,7 @@ export function VentanaChat({
                     {mensaje.body &&
                       (meta.html ? (
                         <div
-                          className={`prose-lfs text-sm leading-snug ${esMio ? "prose-lfs-inverso" : ""}`}
+                          className={`prose-fvf text-sm leading-snug ${esMio ? "prose-fvf-inverso" : ""}`}
                           dangerouslySetInnerHTML={{ __html: mensaje.body }}
                         />
                       ) : (
