@@ -30,7 +30,7 @@ const dinero = (n: number) =>
 /**
  * ESTADÍSTICAS GLOBALES (Paso 17B): KPIs reales + evolución 6 meses +
  * rankings (jugadores y clubes), con filtro por torneo/temporada y
- * exportación a Excel con UNA HOJA POR SECCIÓN (librería xlsx, carga
+ * exportación a Excel con UNA HOJA POR SECCIÓN (write-excel-file, carga
  * dinámica solo al exportar).
  */
 export function EstadisticasGlobalesPanel({
@@ -71,17 +71,51 @@ export function EstadisticasGlobalesPanel({
     aplicarFiltros(competitionId, t);
   };
 
-  // --- Exportación a Excel (xlsx se importa SOLO cuando se usa) -----------
+  // --- Exportación a Excel (write-excel-file se importa SOLO cuando se usa) ---
   const exportarExcel = async () => {
     setExportando(true);
     try {
-      const XLSX = await import("xlsx");
-      const libro = XLSX.utils.book_new();
-      const agregar = (nombre: string, filas: Record<string, unknown>[]) => {
-        const hoja = XLSX.utils.json_to_sheet(
-          filas.length > 0 ? filas : [{ "Sin datos": "—" }]
+      const { default: writeXlsxFile } = await import("write-excel-file/browser");
+      type HojaExcel = Parameters<typeof writeXlsxFile>[0] extends (infer S)[] ? S : never;
+      type FilaExcel = import("write-excel-file/browser").Row;
+
+      const hojas: HojaExcel[] = [];
+
+      const agregar = (nombre: string, filas: Record<string, string | number | null | undefined>[]) => {
+        const origen = filas.length > 0 ? filas : [{ "Sin datos": "—" }];
+        const columnas = Object.keys(origen[0]);
+
+        const encabezado: FilaExcel = columnas.map((col) => ({
+          value: col,
+          type: String,
+          fontWeight: "bold",
+          backgroundColor: "#1A2A44",
+          textColor: "#FFFFFF",
+        }));
+
+        const cuerpo: FilaExcel[] = origen.map((fila) =>
+          columnas.map((col) => {
+            const val = fila[col];
+            if (typeof val === "number") {
+              return { value: val, type: Number };
+            }
+            return { value: val == null ? "—" : String(val), type: String };
+          })
         );
-        XLSX.utils.book_append_sheet(libro, hoja, nombre.slice(0, 31));
+
+        const anchos = columnas.map((col) => {
+          const maxLen = Math.max(
+            col.length,
+            ...origen.map((f) => String(f[col] ?? "—").length)
+          );
+          return { width: Math.min(42, Math.max(12, maxLen + 4)) };
+        });
+
+        hojas.push({
+          sheet: nombre.slice(0, 31),
+          columns: anchos,
+          data: [encabezado, ...cuerpo],
+        });
       };
 
       const { kpis } = datos;
@@ -152,10 +186,10 @@ export function EstadisticasGlobalesPanel({
 
       const torneo = filtros.torneos.find((t) => t.id === competitionId);
       const sufijo = [torneo?.nombre, temporada].filter(Boolean).join(" - ");
-      XLSX.writeFile(
-        libro,
-        `estadisticas-lfs${sufijo ? ` - ${sufijo}` : ""}.xlsx`.toLowerCase().replace(/\s+/g, "-")
-      );
+      const nombreArchivo =
+        `estadisticas-lfs${sufijo ? ` - ${sufijo}` : ""}.xlsx`.toLowerCase().replace(/\s+/g, "-");
+
+      await writeXlsxFile(hojas, { fontFamily: "Arial", fontSize: 11 }).toFile(nombreArchivo);
     } catch {
       setError("No se pudo generar el Excel. Probá de nuevo.");
     } finally {

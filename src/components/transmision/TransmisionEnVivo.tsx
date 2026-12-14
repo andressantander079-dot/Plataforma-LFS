@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import confetti from "canvas-confetti";
+import { AnimatePresence, motion } from "motion/react";
 import {
   Eye,
   Share2,
@@ -83,6 +83,18 @@ interface Anuncio {
   tipo: "gol" | "tarjeta" | "cambio" | "tiempo" | "estado" | "falta";
 }
 
+interface ParticulaFestejo {
+  id: number;
+  x: number;
+  dx: number;
+  dy: number;
+  rot: number;
+  color: string;
+  esCirculo: boolean;
+  delay: number;
+}
+
+const COLORES_FESTEJO = ["#F97316", "#1A2A44", "#FFD700", "#ffffff", "#22c55e"];
 const EMOJIS_REACCION = ["⚽", "🔥", "👏", "😮", "❤️"];
 
 export function TransmisionEnVivo({
@@ -94,6 +106,7 @@ export function TransmisionEnVivo({
 }) {
   const [datos, setDatos] = useState(datosIniciales);
   const [anuncio, setAnuncio] = useState<Anuncio | null>(null);
+  const [particulas, setParticulas] = useState<ParticulaFestejo[]>([]);
   const [reacciones, setReacciones] = useState<{ id: number; emoji: string; x: number }[]>([]);
   const [espectadores, setEspectadores] = useState(1);
   const [mute, setMute] = useState(false);
@@ -122,16 +135,21 @@ export function TransmisionEnVivo({
   }, []);
 
   const lanzarPapelitos = useCallback(() => {
-    const colores = ["#F97316", "#1A2A44", "#FFD700", "#ffffff"];
-    confetti({ particleCount: 120, spread: 75, origin: { y: 0.65 }, colors: colores });
-    setTimeout(
-      () => confetti({ particleCount: 80, angle: 60, spread: 60, origin: { x: 0, y: 0.7 }, colors: colores }),
-      250
-    );
-    setTimeout(
-      () => confetti({ particleCount: 80, angle: 120, spread: 60, origin: { x: 1, y: 0.7 }, colors: colores }),
-      400
-    );
+    const base = Date.now();
+    const nuevas: ParticulaFestejo[] = Array.from({ length: 36 }, (_, idx) => ({
+      id: base + idx,
+      x: 12 + Math.random() * 76,
+      dx: (Math.random() - 0.5) * 240,
+      dy: -(180 + Math.random() * 280),
+      rot: (Math.random() - 0.5) * 720,
+      color: COLORES_FESTEJO[idx % COLORES_FESTEJO.length],
+      esCirculo: idx % 3 === 0,
+      delay: (idx % 6) * 0.04,
+    }));
+    setParticulas(nuevas);
+    setTimeout(() => {
+      setParticulas((actual) => actual.filter((p) => p.id < base || p.id >= base + 36));
+    }, 2200);
   }, []);
 
   const refrescar = useCallback(async () => {
@@ -316,39 +334,74 @@ export function TransmisionEnVivo({
 
   return (
     <div className="min-h-screen bg-[#0d1526] text-white relative overflow-hidden">
+      {/* CELEBRACIÓN ANIMADA CON MOTION */}
+      <div className="fixed inset-0 pointer-events-none z-50 overflow-hidden">
+        <AnimatePresence>
+          {particulas.map((p) => (
+            <motion.span
+              key={p.id}
+              initial={{ opacity: 1, y: 0, x: 0, scale: 0.6, rotate: 0 }}
+              animate={{
+                opacity: [1, 1, 0],
+                y: [0, p.dy, p.dy + 220],
+                x: [0, p.dx],
+                scale: [0.6, 1.15, 0.85],
+                rotate: p.rot,
+              }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 1.85, delay: p.delay, ease: "easeOut" }}
+              className={`fixed bottom-24 ${p.esCirculo ? "w-2.5 h-2.5 rounded-full" : "w-3 h-1.5 rounded-xs"}`}
+              style={{ left: `${p.x}%`, backgroundColor: p.color }}
+            />
+          ))}
+        </AnimatePresence>
+      </div>
+
       {/* ANUNCIO ANIMADO (modal de evento) */}
-      {anuncio && (
-        <div
-          key={anuncio.clave}
-          className="fixed inset-x-0 top-20 z-50 flex justify-center px-4 pointer-events-none"
-        >
-          <div
-            className={`rounded-3xl px-8 py-5 shadow-2xl text-center animate-bounce border-2 ${
-              anuncio.tipo === "gol"
-                ? "bg-green-600 border-green-300"
-                : anuncio.tipo === "tarjeta"
-                  ? "bg-red-600 border-red-300"
-                  : anuncio.tipo === "estado"
-                    ? "bg-[#F97316] border-orange-300"
-                    : "bg-[#1A2A44] border-slate-400"
-            }`}
+      <AnimatePresence>
+        {anuncio && (
+          <motion.div
+            key={anuncio.clave}
+            initial={{ opacity: 0, y: -28, scale: 0.9 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -20, scale: 0.95 }}
+            transition={{ type: "spring", stiffness: 380, damping: 24 }}
+            className="fixed inset-x-0 top-20 z-50 flex justify-center px-4 pointer-events-none"
           >
-            <p className="font-black text-2xl md:text-4xl tracking-tight">{anuncio.titulo}</p>
-            <p className="font-bold text-sm md:text-base opacity-90">{anuncio.detalle}</p>
-          </div>
-        </div>
-      )}
+            <div
+              className={`rounded-3xl px-8 py-5 shadow-2xl text-center border-2 ${
+                anuncio.tipo === "gol"
+                  ? "bg-green-600 border-green-300"
+                  : anuncio.tipo === "tarjeta"
+                    ? "bg-red-600 border-red-300"
+                    : anuncio.tipo === "estado"
+                      ? "bg-[#F97316] border-orange-300"
+                      : "bg-[#1A2A44] border-slate-400"
+              }`}
+            >
+              <p className="font-black text-2xl md:text-4xl tracking-tight">{anuncio.titulo}</p>
+              <p className="font-bold text-sm md:text-base opacity-90">{anuncio.detalle}</p>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Reacciones flotantes */}
-      {reacciones.map((r) => (
-        <span
-          key={r.id}
-          className="fixed bottom-24 text-4xl pointer-events-none animate-ping z-40"
-          style={{ left: `${r.x}%`, animationDuration: "3s" }}
-        >
-          {r.emoji}
-        </span>
-      ))}
+      <AnimatePresence>
+        {reacciones.map((r) => (
+          <motion.span
+            key={r.id}
+            initial={{ opacity: 0, y: 20, scale: 0.6 }}
+            animate={{ opacity: [0, 1, 1, 0], y: -180, scale: [0.6, 1.2, 1] }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 2.6, ease: "easeOut" }}
+            className="fixed bottom-24 text-4xl pointer-events-none z-40"
+            style={{ left: `${r.x}%` }}
+          >
+            {r.emoji}
+          </motion.span>
+        ))}
+      </AnimatePresence>
 
       <div className="max-w-2xl mx-auto px-4 py-6 flex flex-col gap-5">
         {/* Header */}
@@ -408,9 +461,15 @@ export function TransmisionEnVivo({
               <span className="font-black text-sm text-center leading-tight">{datos.partido.local}</span>
             </div>
             <div className="text-center flex flex-col items-center gap-1">
-              <span className="font-mono text-6xl md:text-7xl font-black tabular-nums tracking-tight">
+              <motion.span
+                key={`${golesL}-${golesV}`}
+                initial={{ scale: 1.18 }}
+                animate={{ scale: 1 }}
+                transition={{ type: "spring", stiffness: 420, damping: 20 }}
+                className="font-mono text-6xl md:text-7xl font-black tabular-nums tracking-tight"
+              >
                 {golesL} - {golesV}
-              </span>
+              </motion.span>
               <span
                 className={`text-[10px] font-black uppercase tracking-widest px-2.5 py-1 rounded-full ${
                   datos.partido.liveStatus === "entretiempo"
