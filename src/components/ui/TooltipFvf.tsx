@@ -45,6 +45,11 @@ export function TooltipFvf({
 }: TooltipFvfProps) {
   const [abierto, setAbierto] = useState(false);
 
+  const soportaHover = () => {
+    if (typeof window === "undefined") return true;
+    return window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+  };
+
   if (disabled || !texto) {
     return <>{children}</>;
   }
@@ -52,9 +57,13 @@ export function TooltipFvf({
   return (
     <span
       className={`relative inline-flex ${className}`}
-      onMouseEnter={() => setAbierto(true)}
+      onMouseEnter={() => {
+        if (soportaHover()) setAbierto(true);
+      }}
       onMouseLeave={() => setAbierto(false)}
-      onFocus={() => setAbierto(true)}
+      onFocus={() => {
+        if (soportaHover()) setAbierto(true);
+      }}
       onBlur={() => setAbierto(false)}
     >
       {children}
@@ -66,7 +75,7 @@ export function TooltipFvf({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96 }}
             transition={{ duration: 0.14, ease: "easeOut" }}
-            className={`pointer-events-none absolute z-[90] w-max max-w-[230px] rounded-xl bg-[#1A2A44] px-3 py-2 text-left text-[11px] font-semibold leading-snug text-white shadow-xl ring-1 ring-white/15 ${POSICION_CLASES[posicion]}`}
+            className={`pointer-events-none hidden sm:block absolute z-[90] w-max max-w-[min(230px,calc(100vw-2rem))] rounded-xl bg-[#1A2A44] px-3 py-2 text-left text-[11px] font-semibold leading-snug text-white shadow-xl ring-1 ring-white/15 ${POSICION_CLASES[posicion]}`}
           >
             <span className="block font-bold text-white">{texto}</span>
             {detalle && (

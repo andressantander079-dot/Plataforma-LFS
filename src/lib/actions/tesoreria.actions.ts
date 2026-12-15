@@ -5,6 +5,8 @@ import { createLfsServerClient } from "@/lib/infrastructure/supabase/server";
 import { createLfsAdminClient } from "@/lib/infrastructure/supabase/admin";
 import {
   estadoCargo,
+  formatoPesos,
+  parsearPesosAr,
   TIPOS_CARGO_MANUALES,
   CATEGORIAS_GASTO,
 } from "@/lib/core/tesoreria/money";
@@ -87,25 +89,43 @@ export async function guardarConfiguracionTesoreria(formData: FormData) {
   const { supabase, user } = await requireAdminTesoreria();
 
   const num = (k: string) => {
-    const n = Number(formData.get(k));
+    const n = parsearPesosAr(formData.get(k) as string);
     return Number.isFinite(n) && n >= 0 ? n : 0;
   };
 
-  const { error } = await supabase
+  const basePayload = {
+    fine_red: num("fine_red"),
+    fine_wo: num("fine_wo"),
+    fine_yellow_accum: num("fine_yellow_accum"),
+    late_fee_percent: num("late_fee_percent"),
+    transfer_fee: num("transfer_fee"),
+    league_legal_name: (formData.get("league_legal_name") as string)?.trim() || null,
+    league_cuit: (formData.get("league_cuit") as string)?.trim() || null,
+    league_address: (formData.get("league_address") as string)?.trim() || null,
+    updated_by: user.id,
+    updated_at: new Date().toISOString(),
+  };
+
+  const bankPayload = {
+    bank_alias: (formData.get("bank_alias") as string)?.trim() || null,
+    bank_cbu: (formData.get("bank_cbu") as string)?.trim() || null,
+    bank_name: (formData.get("bank_name") as string)?.trim() || null,
+    bank_holder: (formData.get("bank_holder") as string)?.trim() || null,
+  };
+
+  let { error } = await supabase
     .from("treasury_settings")
-    .update({
-      fine_red: num("fine_red"),
-      fine_wo: num("fine_wo"),
-      fine_yellow_accum: num("fine_yellow_accum"),
-      late_fee_percent: num("late_fee_percent"),
-      transfer_fee: num("transfer_fee"),
-      league_legal_name: (formData.get("league_legal_name") as string)?.trim() || null,
-      league_cuit: (formData.get("league_cuit") as string)?.trim() || null,
-      league_address: (formData.get("league_address") as string)?.trim() || null,
-      updated_by: user.id,
-      updated_at: new Date().toISOString(),
-    })
+    .update({ ...basePayload, ...bankPayload })
     .eq("id", 1);
+
+  // Fallback seguro si el usuario todavía no ejecutó supabase_tesoreria_fvf.sql
+  if (error && /column .* does not exist/i.test(error.message ?? "")) {
+    const retry = await supabase
+      .from("treasury_settings")
+      .update(basePayload)
+      .eq("id", 1);
+    error = retry.error;
+  }
 
   if (error) return { error: "No se pudo guardar la configuración." };
   revalidarTesoreria();
@@ -123,7 +143,7 @@ export async function crearCargo(formData: FormData) {
   const clubId = formData.get("club_id") as string;
   const tipo = formData.get("tipo") as string;
   const descripcion = (formData.get("descripcion") as string)?.trim();
-  const monto = Number(formData.get("monto"));
+  const monto = parsearPesosAr(formData.get("monto") as string);
   const vencimientoRaw = (formData.get("fecha_vencimiento") as string)?.trim();
   const competitionId = (formData.get("competition_id") as string) || null;
 
@@ -223,7 +243,7 @@ export async function subirComprobantePago(formData: FormData) {
   }
 
   const chargeId = formData.get("charge_id") as string;
-  const monto = Number(formData.get("monto"));
+  const monto = parsearPesosAr(formData.get("monto") as string);
   const metodo = formData.get("metodo") as string;
   const archivo = formData.get("comprobante") as File | null;
 
@@ -263,7 +283,7 @@ export async function subirComprobantePago(formData: FormData) {
     false
   );
   if (monto > estado.saldo) {
-    return { error: `El monto supera el saldo del cargo (${estado.saldo.toFixed(2)}).` };
+    return { error: `El monto supera el saldo del cargo (${formatoPesos(estado.saldo)}).` };
   }
 
   // Subir el comprobante al bucket (carpeta del club)
@@ -524,7 +544,7 @@ export async function registrarGasto(formData: FormData) {
 
   const categoria = formData.get("categoria") as string;
   const concepto = (formData.get("concepto") as string)?.trim();
-  const monto = Number(formData.get("monto"));
+  const monto = parsearPesosAr(formData.get("monto") as string);
   const fechaRaw = (formData.get("fecha") as string)?.trim();
   const clubId = (formData.get("club_id") as string) || null;
   const archivo = formData.get("comprobante") as File | null;
@@ -679,4 +699,161 @@ export async function anularMultaDeEvento(eventoId: string) {
   } catch {
     // silencioso: la baja del evento deportivo manda
   }
+}
+
+// ============================================================================
+// COBRO DIRECTO AUDITABLE (SISTEMA DUAL: CAJA PRESENCIAL / CONCILIACIÓN BANCARIA)
+// Emite Recibo Oficial al instante y queda visible automáticamente para el club.
+// ============================================================================
+
+export async function registrarCobroDirecto(formData: FormData) {
+  const { supabase, user } = await requireTesoreria();
+
+  const clubId = (formData.get("club_id") as string)?.trim();
+  const modo = (formData.get("modo") as string) || "cargo_existente";
+  const chargeIdInput = (formData.get("charge_id") as string)?.trim();
+  const tipoNuevo = (formData.get("tipo_nuevo") as string) || "cuota_mensual";
+  const descripcionNueva = (formData.get("descripcion_nueva") as string)?.trim();
+  const monto = parsearPesosAr(formData.get("monto") as string);
+  const metodo = (formData.get("metodo") as string) || "efectivo";
+  const origenCobro =
+    formData.get("origen_cobro") === "conciliacion_bancaria"
+      ? "conciliacion_bancaria"
+      : "caja_presencial";
+  const observacion = (formData.get("observacion") as string)?.trim() || null;
+  const archivo = formData.get("comprobante") as File | null;
+
+  if (!clubId) return { error: "Elegí el club que realizó el pago." };
+  if (!["efectivo", "transferencia", "deposito"].includes(metodo)) {
+    return { error: "Método de pago inválido." };
+  }
+  if (!Number.isFinite(monto) || monto <= 0) {
+    return { error: "El monto debe ser mayor a cero." };
+  }
+
+  if (await mesCerrado(supabase, new Date())) {
+    return { error: "El mes actual está cerrado. Pedile al administrador que lo reabra." };
+  }
+
+  let chargeId = chargeIdInput;
+
+  if (modo === "nuevo_y_cobrar") {
+    if (!TIPOS_CARGO_MANUALES.includes(tipoNuevo as (typeof TIPOS_CARGO_MANUALES)[number])) {
+      return { error: "Tipo de cargo inválido." };
+    }
+    if (!descripcionNueva) {
+      return { error: "Ingresá el concepto del cobro (ej: Cuota Junio 2026)." };
+    }
+    const { data: cargoCreado, error: errCargo } = await supabase
+      .from("treasury_charges")
+      .insert({
+        club_id: clubId,
+        tipo: tipoNuevo,
+        descripcion: descripcionNueva,
+        monto,
+        creado_por: user.id,
+      })
+      .select("id")
+      .single();
+
+    if (errCargo || !cargoCreado) {
+      return { error: "No se pudo generar el cargo para este cobro." };
+    }
+    chargeId = cargoCreado.id;
+  } else {
+    if (!chargeId) return { error: "Elegí el cargo pendiente que se está cobrando." };
+    const { data: cargo } = await supabase
+      .from("treasury_charges")
+      .select("id, club_id, monto, fecha_vencimiento, status")
+      .eq("id", chargeId)
+      .single();
+    if (!cargo || cargo.club_id !== clubId) {
+      return { error: "El cargo seleccionado no corresponde al club." };
+    }
+    if (cargo.status === "anulado") return { error: "Ese cargo fue anulado." };
+    if (cargo.status === "pagado") return { error: "Ese cargo ya está pagado." };
+
+    const settings = await obtenerSettings(supabase);
+    const { data: pagos } = await supabase
+      .from("treasury_payments")
+      .select("monto")
+      .eq("charge_id", chargeId)
+      .eq("status", "aprobado");
+    const aprobado = (pagos ?? []).reduce((s, p) => s + Number(p.monto), 0);
+    const est = estadoCargo(
+      Number(cargo.monto),
+      cargo.fecha_vencimiento,
+      Number(settings?.late_fee_percent ?? 0),
+      aprobado,
+      false
+    );
+    if (monto > est.saldo) {
+      return { error: `El monto supera el saldo pendiente del cargo (${formatoPesos(est.saldo)}).` };
+    }
+  }
+
+  // Subir comprobante opcional (ticket/extracto bancario)
+  let comprobantePath: string | null = null;
+  if (archivo && archivo.size > 0) {
+    if (archivo.size > 5 * 1024 * 1024) {
+      return { error: "El comprobante no puede pesar más de 5 MB." };
+    }
+    const ext = archivo.name.split(".").pop()?.toLowerCase() ?? "jpg";
+    comprobantePath = `${clubId}/${crypto.randomUUID()}.${ext}`;
+    const { error: errorSubida } = await supabase.storage
+      .from("comprobantes-tesoreria")
+      .upload(comprobantePath, archivo, { contentType: archivo.type });
+    if (errorSubida) return { error: "No se pudo subir el archivo de respaldo." };
+  }
+
+  // Número de recibo oficial atómico por año
+  const anio = new Date().getFullYear();
+  const { data: numeroRecibo, error: errorRecibo } = await supabase.rpc(
+    "asignar_numero_recibo",
+    { p_anio: anio }
+  );
+  if (errorRecibo || !numeroRecibo) {
+    return { error: "No se pudo asignar el número de recibo oficial." };
+  }
+
+  const basePayment = {
+    charge_id: chargeId,
+    club_id: clubId,
+    monto,
+    metodo,
+    comprobante_path: comprobantePath,
+    status: "aprobado",
+    receipt_number: numeroRecibo,
+    resuelto_por: user.id,
+    resuelto_at: new Date().toISOString(),
+  };
+
+  let { data: pagoInsertado, error: errPago } = await supabase
+    .from("treasury_payments")
+    .insert({
+      ...basePayment,
+      origen_cobro: origenCobro,
+      observacion,
+    })
+    .select("id")
+    .single();
+
+  // Fallback transparente si aún no se ejecutó supabase_tesoreria_fvf.sql
+  if (errPago && /column .* does not exist/i.test(errPago.message ?? "")) {
+    const retry = await supabase
+      .from("treasury_payments")
+      .insert(basePayment)
+      .select("id")
+      .single();
+    pagoInsertado = retry.data;
+    errPago = retry.error;
+  }
+
+  if (errPago || !pagoInsertado) {
+    return { error: "No se pudo registrar el cobro en caja." };
+  }
+
+  await recalcularEstadoCargo(supabase, chargeId);
+  revalidarTesoreria();
+  return { ok: true, paymentId: pagoInsertado.id, recibo: numeroRecibo };
 }

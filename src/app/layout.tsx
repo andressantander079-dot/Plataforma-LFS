@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Inter, Playfair_Display } from "next/font/google";
 import "./globals.css";
 
@@ -25,6 +25,13 @@ export const metadata: Metadata = {
     icon: BRAND_FVF.logoUrl,
     apple: BRAND_FVF.logoUrl,
   },
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: "#1A2A44",
 };
 
 export default function RootLayout({

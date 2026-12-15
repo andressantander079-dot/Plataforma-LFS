@@ -2,18 +2,26 @@
 
 import { createLfsServerClient } from "@/lib/infrastructure/supabase/server";
 import { agruparEnMeses, promedioTexto } from "@/lib/core/rules/estadisticasRules";
+import {
+  calcularCocienteFederativo,
+  puntosFederativosPartido,
+} from "@/lib/core/competencias/tabla";
+import type { OrigenPuntoVoley } from "@/lib/core/rules/voleyRules";
 
 /**
- * ESTADÍSTICAS GLOBALES DE LA LIGA (Paso 17B) — solo admin.
+ * ESTADÍSTICAS GLOBALES FVF — Voleibol (solo admin).
  *
- * · KPIs reales: jugadores, clubes, partidos, goles, tarjetas, planillas,
- *   pases y recaudación.
- * · Filtro por TORNEO y/o TEMPORADA (afecta partidos, goles, tarjetas,
- *   planillas, evolución y rankings; los conteos de jugadores/clubes/pases
- *   y la recaudación son contexto global de la liga).
- * · Rankings: goleadores y disciplina por jugador + clubes goleadores,
- *   fair play y fichas por equipo.
- * · Evolución de los últimos 6 meses (partidos y goles) para los gráficos.
+ * · KPIs reales: jugadores, clubes, partidos, sets, puntos anotados (con desglose
+ *   por fundamento: remates, bloqueos, saques/aces), sanciones FIVB (advertencias,
+ *   castigos, expulsiones de set, descalificaciones), planillas, pases y recaudación.
+ * · Filtro por TORNEO y/o TEMPORADA (afecta partidos, sets, puntos, sanciones,
+ *   planillas, evolución y rankings; jugadores/clubes/pases/recaudación son
+ *   contexto global de la federación).
+ * · Rankings: máximos anotadores (con desglose de fundamentos), especialistas
+ *   (remates, bloqueos, aces), sanciones FIVB por jugador + equipos más efectivos
+ *   (sets / puntos federativos 3-2-1-0), fair play FIVB y sanciones por equipo.
+ * · Privacidad estricta: jamás se consultan ni exponen errores individuales de
+ *   jugadores (`error_player_id` / `error_team_id`) en rankings globales.
  */
 
 // ---------------------------------------------------------------------------
@@ -25,6 +33,8 @@ export interface TorneoFiltro {
   nombre: string;
   categoria: string | null;
   temporada: string;
+  rama?: string | null;
+  formatoSets?: number | null;
 }
 
 export interface FiltrosEstadisticas {
@@ -37,13 +47,27 @@ export interface FiltroEstadisticas {
   temporada: string | null;
 }
 
+export interface DesglosePuntosVoley {
+  remates: number;
+  bloqueos: number;
+  aces: number;
+  deJuego: number;
+}
+
 export interface KpisGlobales {
   jugadores: number;
   clubes: number;
   partidosJugados: number;
-  goles: number;
-  amarillas: number;
-  rojas: number;
+  setsJugados: number;
+  puntosAnotados: number;
+  remates: number;
+  bloqueos: number;
+  aces: number;
+  advertencias: number;
+  castigos: number;
+  expulsionesSet: number;
+  descalificaciones: number;
+  sancionesTotales: number;
   planillasAprobadas: number;
   pasesCompletados: number;
   recaudacion: number;
@@ -53,7 +77,8 @@ export interface PuntoEvolucion {
   mes: string;
   etiqueta: string;
   partidos: number;
-  goles: number;
+  sets: number;
+  puntos: number;
 }
 
 export interface RankingJugador {
@@ -62,6 +87,7 @@ export interface RankingJugador {
   equipo: string;
   valor: number;
   detalle: string;
+  desglose?: DesglosePuntosVoley;
 }
 
 export interface RankingClub {
@@ -75,15 +101,18 @@ export interface RankingClub {
 export interface EstadisticasGlobales {
   kpis: KpisGlobales;
   evolucion: PuntoEvolucion[];
-  goleadores: RankingJugador[];
-  disciplinaJugadores: RankingJugador[];
-  clubesGoleadores: RankingClub[];
+  maximosAnotadores: RankingJugador[];
+  mejoresRematadores: RankingJugador[];
+  mejoresBloqueadores: RankingJugador[];
+  mejoresSacadores: RankingJugador[];
+  sancionesJugadores: RankingJugador[];
+  equiposMasEfectivos: RankingClub[];
   clubesFairPlay: RankingClub[];
-  clubesFichas: RankingClub[];
+  sancionesEquipos: RankingClub[];
 }
 
 // ---------------------------------------------------------------------------
-// Helpers
+// Helpers internos
 // ---------------------------------------------------------------------------
 
 async function requerirAdmin() {
@@ -108,6 +137,8 @@ interface FilaMatch {
   away_team_id: string;
   home_score: number | null;
   away_score: number | null;
+  formato_sets?: number | null;
+  sheet_data?: Record<string, unknown> | null;
   status: string;
   result_confirmed: boolean;
   scheduled_at: string | null;
@@ -120,6 +151,22 @@ interface CompEmbed {
   categories: { name: string } | null;
 }
 
+interface EventoMinimo {
+  tipo: string;
+  origen_punto?: string | null;
+  team_id: string;
+  player_id: string | null;
+  match_id: string;
+}
+
+interface SetRow {
+  match_id: string;
+  set_number: number;
+  home_points: number;
+  away_points: number;
+  finalizado: boolean;
+}
+
 function compDe(m: FilaMatch): CompEmbed | null {
   const c = m.competitions as CompEmbed | CompEmbed[] | null;
   if (!c) return null;
@@ -127,7 +174,108 @@ function compDe(m: FilaMatch): CompEmbed | null {
 }
 
 const esJugado = (m: FilaMatch) =>
-  m.result_confirmed || m.status === "jugado" || m.status === "wo";
+  m.result_confirmed || m.status === "jugado" || m.status === "wo" || m.status === "finalizado";
+
+type OrigenClasificado = OrigenPuntoVoley | "legacy_punto" | null;
+
+function clasificarOrigenPunto(ev: EventoMinimo): OrigenClasificado {
+  if (
+    ev.origen_punto === "saque_ace" ||
+    ev.origen_punto === "bloqueo" ||
+    ev.origen_punto === "remate" ||
+    ev.origen_punto === "de_juego" ||
+    ev.origen_punto === "error_rival"
+  ) {
+    return ev.origen_punto;
+  }
+  switch (ev.tipo) {
+    case "punto_saque":
+      return "saque_ace";
+    case "punto_bloqueo":
+      return "bloqueo";
+    case "punto_remate":
+      return "remate";
+    case "punto_juego":
+      return "de_juego";
+    case "punto_error_rival":
+      return "error_rival";
+    case "gol":
+      return "legacy_punto";
+    default:
+      return null;
+  }
+}
+
+type CategoriaSancion = "advertencia" | "castigo" | "expulsion_set" | "descalificacion" | null;
+
+function clasificarSancionFivb(tipo: string): CategoriaSancion {
+  switch (tipo) {
+    case "tarjeta_amarilla":
+    case "amarilla":
+      return "advertencia";
+    case "tarjeta_roja":
+    case "roja":
+      return "castigo";
+    case "expulsion_set":
+      return "expulsion_set";
+    case "descalificacion":
+      return "descalificacion";
+    default:
+      return null;
+  }
+}
+
+interface AcumuladoSanciones {
+  advertencias: number;
+  castigos: number;
+  expulsionesSet: number;
+  descalificaciones: number;
+}
+
+function puntajeSancionFivb(s: AcumuladoSanciones): number {
+  return s.advertencias * 1 + s.castigos * 2 + s.expulsionesSet * 3 + s.descalificaciones * 4;
+}
+
+function totalSancionesFivb(s: AcumuladoSanciones): number {
+  return s.advertencias + s.castigos + s.expulsionesSet + s.descalificaciones;
+}
+
+function textoSancionesFivb(s: AcumuladoSanciones): string {
+  const partes: string[] = [];
+  if (s.advertencias > 0) partes.push(`${s.advertencias} Adv`);
+  if (s.castigos > 0) partes.push(`${s.castigos} Cast`);
+  if (s.expulsionesSet > 0) partes.push(`${s.expulsionesSet} Exp. set`);
+  if (s.descalificaciones > 0) partes.push(`${s.descalificaciones} Desc`);
+  return partes.length > 0 ? partes.join(" · ") : "Sin sanciones";
+}
+
+function textoDesglosePuntos(d: DesglosePuntosVoley, total: number): string {
+  const partes: string[] = [];
+  if (d.remates > 0) partes.push(`${d.remates} Rem`);
+  if (d.bloqueos > 0) partes.push(`${d.bloqueos} Bloq`);
+  if (d.aces > 0) partes.push(`${d.aces} Ace`);
+  if (d.deJuego > 0) partes.push(`${d.deJuego} Jue`);
+  if (partes.length > 0) return partes.join(" · ");
+  return `${total} ${total === 1 ? "punto" : "puntos"}`;
+}
+
+function extraerSetsDeSheetData(
+  sheetData: Record<string, unknown> | null | undefined
+): Array<{ home: number; away: number; finalizado: boolean }> {
+  if (!sheetData || !Array.isArray(sheetData.sets)) return [];
+  const res: Array<{ home: number; away: number; finalizado: boolean }> = [];
+  for (const item of sheetData.sets) {
+    if (!item || typeof item !== "object") continue;
+    const obj = item as Record<string, unknown>;
+    const home = Number(obj.home ?? obj.home_points ?? 0);
+    const away = Number(obj.away ?? obj.away_points ?? 0);
+    const finalizado = Boolean(obj.finalizado);
+    if (finalizado || home > 0 || away > 0) {
+      res.push({ home, away, finalizado });
+    }
+  }
+  return res;
+}
 
 // ---------------------------------------------------------------------------
 // Filtros disponibles (torneos + temporadas)
@@ -135,17 +283,47 @@ const esJugado = (m: FilaMatch) =>
 
 export async function obtenerFiltrosEstadisticas(): Promise<FiltrosEstadisticas> {
   const { supabase } = await requerirAdmin();
+
+  let rows: Array<{
+    id: string;
+    name: string;
+    season: string;
+    rama?: string | null;
+    formato_sets?: number | null;
+    categories: unknown;
+  }> = [];
+
   const { data, error } = await supabase
     .from("competitions")
-    .select("id, name, season, categories(name)")
+    .select("id, name, season, rama, formato_sets, categories(name)")
     .order("season", { ascending: false })
     .order("name");
-  if (error) throw new Error(`No se pudieron cargar los torneos: ${error.message}`);
 
-  const torneos: TorneoFiltro[] = (data ?? []).map((c) => {
-    const cat = c.categories as unknown as { name: string } | { name: string }[] | null;
+  if (error) {
+    const fallback = await supabase
+      .from("competitions")
+      .select("id, name, season, categories(name)")
+      .order("season", { ascending: false })
+      .order("name");
+    if (fallback.error) {
+      throw new Error(`No se pudieron cargar los torneos: ${fallback.error.message}`);
+    }
+    rows = (fallback.data ?? []) as typeof rows;
+  } else {
+    rows = (data ?? []) as typeof rows;
+  }
+
+  const torneos: TorneoFiltro[] = rows.map((c) => {
+    const cat = c.categories as { name: string } | { name: string }[] | null;
     const categoria = Array.isArray(cat) ? (cat[0]?.name ?? null) : (cat?.name ?? null);
-    return { id: c.id, nombre: c.name, categoria, temporada: c.season };
+    return {
+      id: c.id,
+      nombre: c.name,
+      categoria,
+      temporada: c.season,
+      rama: c.rama ?? null,
+      formatoSets: c.formato_sets ?? null,
+    };
   });
   const temporadas = Array.from(new Set(torneos.map((t) => t.temporada))).sort().reverse();
   return { torneos, temporadas };
@@ -160,18 +338,31 @@ export async function obtenerEstadisticasGlobales(
 ): Promise<EstadisticasGlobales> {
   const { supabase } = await requerirAdmin();
 
-  // --- Partidos (base de casi todo lo demás)
-  const { data: matchRows, error: errMatches } = await supabase
+  // --- Partidos (con fallback si las columnas nuevas de vóley aún no se migraron)
+  let rawMatches: FilaMatch[] = [];
+  const resMatches = await supabase
     .from("matches")
     .select(
-      "id, competition_id, home_team_id, away_team_id, home_score, away_score, status, result_confirmed, scheduled_at, competitions(name, season, categories(name))"
+      "id, competition_id, home_team_id, away_team_id, home_score, away_score, formato_sets, sheet_data, status, result_confirmed, scheduled_at, competitions(name, season, categories(name))"
     )
     .limit(5000);
-  if (errMatches) {
-    throw new Error(`No se pudieron cargar los partidos: ${errMatches.message}`);
+
+  if (resMatches.error) {
+    const fallbackMatches = await supabase
+      .from("matches")
+      .select(
+        "id, competition_id, home_team_id, away_team_id, home_score, away_score, status, result_confirmed, scheduled_at, competitions(name, season, categories(name))"
+      )
+      .limit(5000);
+    if (fallbackMatches.error) {
+      throw new Error(`No se pudieron cargar los partidos: ${fallbackMatches.error.message}`);
+    }
+    rawMatches = (fallbackMatches.data ?? []) as FilaMatch[];
+  } else {
+    rawMatches = (resMatches.data ?? []) as FilaMatch[];
   }
 
-  const matches = ((matchRows ?? []) as FilaMatch[]).filter((m) => {
+  const matches = rawMatches.filter((m) => {
     if (filtro.competitionId && m.competition_id !== filtro.competitionId) return false;
     if (filtro.temporada && compDe(m)?.season !== filtro.temporada) return false;
     return true;
@@ -182,29 +373,79 @@ export async function obtenerEstadisticasGlobales(
     matches.map((m) => [m.id, (m.scheduled_at ?? "").slice(0, 10)] as const)
   );
 
-  // --- Eventos de esos partidos (goles y tarjetas)
-  let eventos: Array<{ tipo: string; team_id: string; player_id: string; match_id: string }> = [];
+  // --- Parciales de sets (match_sets) si existe la tabla
+  const setsPorMatch = new Map<string, SetRow[]>();
   if (matchIds.length > 0) {
-    const { data: ev } = await supabase
-      .from("match_events")
-      .select("tipo, team_id, player_id, match_id")
-      .in("match_id", matchIds)
-      .limit(10000);
-    eventos = (ev ?? []) as typeof eventos;
+    try {
+      const { data: setRows } = await supabase
+        .from("match_sets")
+        .select("match_id, set_number, home_points, away_points, finalizado")
+        .in("match_id", matchIds)
+        .limit(20000);
+      for (const s of (setRows ?? []) as SetRow[]) {
+        const arr = setsPorMatch.get(s.match_id) ?? [];
+        arr.push(s);
+        setsPorMatch.set(s.match_id, arr);
+      }
+    } catch {
+      // Fallback silencioso a sheet_data / marcador
+    }
   }
-  const golesEventos = eventos.filter((e) => e.tipo === "gol" || e.tipo === "gol_en_contra");
-  const amarillasEventos = eventos.filter((e) => e.tipo === "amarilla");
-  const rojasEventos = eventos.filter((e) => e.tipo === "roja");
 
-  // Goles: prioriza el MARCADOR confirmado (cubre W.O. sin eventos cargados);
-  // si no hay marcadores todavía, cae al conteo de eventos.
-  const golesMarcador = jugados.reduce(
-    (acc, m) => acc + (m.home_score ?? 0) + (m.away_score ?? 0),
-    0
-  );
-  const golesTotales = golesMarcador > 0 ? golesMarcador : golesEventos.length;
+  // --- Eventos (puntos de voleibol + sanciones FIVB).
+  // PRIVACIDAD: jamás se seleccionan `error_player_id` ni `error_team_id`.
+  let eventos: EventoMinimo[] = [];
+  if (matchIds.length > 0) {
+    const resEv = await supabase
+      .from("match_events")
+      .select("tipo, origen_punto, team_id, player_id, match_id")
+      .in("match_id", matchIds)
+      .limit(20000);
+    if (resEv.error) {
+      const fallbackEv = await supabase
+        .from("match_events")
+        .select("tipo, team_id, player_id, match_id")
+        .in("match_id", matchIds)
+        .limit(20000);
+      eventos = (fallbackEv.data ?? []) as EventoMinimo[];
+    } else {
+      eventos = (resEv.data ?? []) as EventoMinimo[];
+    }
+  }
 
-  // --- Planillas aprobadas de esos partidos
+  // Clasificar eventos en puntos por fundamento y sanciones FIVB
+  let totalRemates = 0;
+  let totalBloqueos = 0;
+  let totalAces = 0;
+  let totalEventosPunto = 0;
+
+  const sancionesGlobales: AcumuladoSanciones = {
+    advertencias: 0,
+    castigos: 0,
+    expulsionesSet: 0,
+    descalificaciones: 0,
+  };
+
+  const eventosPuntoPorMatch = new Map<string, number>();
+
+  for (const e of eventos) {
+    const origen = clasificarOrigenPunto(e);
+    if (origen) {
+      totalEventosPunto++;
+      eventosPuntoPorMatch.set(e.match_id, (eventosPuntoPorMatch.get(e.match_id) ?? 0) + 1);
+      if (origen === "remate") totalRemates++;
+      else if (origen === "bloqueo") totalBloqueos++;
+      else if (origen === "saque_ace") totalAces++;
+      continue;
+    }
+    const sancion = clasificarSancionFivb(e.tipo);
+    if (sancion === "advertencia") sancionesGlobales.advertencias++;
+    else if (sancion === "castigo") sancionesGlobales.castigos++;
+    else if (sancion === "expulsion_set") sancionesGlobales.expulsionesSet++;
+    else if (sancion === "descalificacion") sancionesGlobales.descalificaciones++;
+  }
+
+  // --- Planillas aprobadas
   let planillasAprobadas = 0;
   if (matchIds.length > 0) {
     const { data: sheets } = await supabase
@@ -215,7 +456,7 @@ export async function obtenerEstadisticasGlobales(
     planillasAprobadas = (sheets ?? []).length;
   }
 
-  // --- Contexto global de la liga (no se filtran por torneo)
+  // --- Contexto global de la federación (no se filtran por torneo)
   const [
     { count: jugadores },
     { count: clubes },
@@ -242,6 +483,7 @@ export async function obtenerEstadisticasGlobales(
     teamIds.add(m.away_team_id);
   }
   for (const e of eventos) teamIds.add(e.team_id);
+
   const { data: teamRows } = await supabase
     .from("teams")
     .select("id, name, club_id")
@@ -259,7 +501,9 @@ export async function obtenerEstadisticasGlobales(
   );
   const clubDeEquipo = new Map(equipos.map((t) => [t.id, nombreClub.get(t.club_id) ?? "—"]));
 
-  const playerIds = Array.from(new Set(eventos.map((e) => e.player_id)));
+  const playerIds = Array.from(
+    new Set(eventos.map((e) => e.player_id).filter((id): id is string => Boolean(id)))
+  );
   const { data: playerRows } = await supabase
     .from("players")
     .select("id, first_name, last_name")
@@ -270,96 +514,266 @@ export async function obtenerEstadisticasGlobales(
     )
   );
 
+  // --- Acumulación por partido jugado: sets, tantos y rendimiento por equipo (sistema 3-2-1-0)
+  interface StatsEquipo {
+    pj: number;
+    pg: number;
+    pp: number;
+    ptsFederativos: number;
+    setsFavor: number;
+    setsContra: number;
+    puntosFavor: number;
+    puntosContra: number;
+  }
+  const statsEquipos = new Map<string, StatsEquipo>();
+  const ensureEquipo = (id: string): StatsEquipo => {
+    let s = statsEquipos.get(id);
+    if (!s) {
+      s = {
+        pj: 0,
+        pg: 0,
+        pp: 0,
+        ptsFederativos: 0,
+        setsFavor: 0,
+        setsContra: 0,
+        puntosFavor: 0,
+        puntosContra: 0,
+      };
+      statsEquipos.set(id, s);
+    }
+    return s;
+  };
+
+  let setsJugadosTotales = 0;
+  let tantosDesdeSetsTotales = 0;
+  const setsPorMes = new Map<string, number>();
+  const puntosPorMes = new Map<string, number>();
+
+  for (const m of jugados) {
+    const setsDb = setsPorMatch.get(m.id) ?? [];
+    const setsJson = setsDb.length === 0 ? extraerSetsDeSheetData(m.sheet_data) : [];
+
+    let homeSets = m.home_score ?? 0;
+    let awaySets = m.away_score ?? 0;
+    let homePts = 0;
+    let awayPts = 0;
+
+    if (setsDb.length > 0) {
+      for (const s of setsDb) {
+        homePts += s.home_points;
+        awayPts += s.away_points;
+      }
+      if (homeSets === 0 && awaySets === 0) {
+        homeSets = setsDb.filter((s) => s.finalizado && s.home_points > s.away_points).length;
+        awaySets = setsDb.filter((s) => s.finalizado && s.away_points > s.home_points).length;
+      }
+    } else if (setsJson.length > 0) {
+      for (const s of setsJson) {
+        homePts += s.home;
+        awayPts += s.away;
+      }
+      if (homeSets === 0 && awaySets === 0) {
+        homeSets = setsJson.filter((s) => s.finalizado && s.home > s.away).length;
+        awaySets = setsJson.filter((s) => s.finalizado && s.away > s.home).length;
+      }
+    }
+
+    const setsPartido = homeSets + awaySets;
+    const tantosPartido = homePts + awayPts;
+    setsJugadosTotales += setsPartido;
+    tantosDesdeSetsTotales += tantosPartido;
+
+    const fecha = (m.scheduled_at ?? "").slice(0, 7);
+    if (fecha.length === 7) {
+      setsPorMes.set(fecha, (setsPorMes.get(fecha) ?? 0) + setsPartido);
+      const ptsMes = tantosPartido > 0 ? tantosPartido : (eventosPuntoPorMatch.get(m.id) ?? 0);
+      puntosPorMes.set(fecha, (puntosPorMes.get(fecha) ?? 0) + ptsMes);
+    }
+
+    const formato = m.formato_sets === 3 || m.formato_sets === 5 ? m.formato_sets : undefined;
+    const { puntosFavor: ptsHome, puntosContra: ptsAway } = puntosFederativosPartido(
+      homeSets,
+      awaySets,
+      formato
+    );
+
+    const loc = ensureEquipo(m.home_team_id);
+    const vis = ensureEquipo(m.away_team_id);
+
+    loc.pj++;
+    vis.pj++;
+    loc.setsFavor += homeSets;
+    loc.setsContra += awaySets;
+    vis.setsFavor += awaySets;
+    vis.setsContra += homeSets;
+    loc.puntosFavor += homePts;
+    loc.puntosContra += awayPts;
+    vis.puntosFavor += awayPts;
+    vis.puntosContra += homePts;
+    loc.ptsFederativos += ptsHome;
+    vis.ptsFederativos += ptsAway;
+
+    if (homeSets > awaySets) {
+      loc.pg++;
+      vis.pp++;
+    } else if (awaySets > homeSets) {
+      vis.pg++;
+      loc.pp++;
+    }
+  }
+
+  const puntosAnotadosTotales =
+    tantosDesdeSetsTotales > 0 ? tantosDesdeSetsTotales : totalEventosPunto;
+
   // --- KPIs
   const kpis: KpisGlobales = {
     jugadores: jugadores ?? 0,
     clubes: clubes ?? 0,
     partidosJugados: jugados.length,
-    goles: golesTotales,
-    amarillas: amarillasEventos.length,
-    rojas: rojasEventos.length,
+    setsJugados: setsJugadosTotales,
+    puntosAnotados: puntosAnotadosTotales,
+    remates: totalRemates,
+    bloqueos: totalBloqueos,
+    aces: totalAces,
+    advertencias: sancionesGlobales.advertencias,
+    castigos: sancionesGlobales.castigos,
+    expulsionesSet: sancionesGlobales.expulsionesSet,
+    descalificaciones: sancionesGlobales.descalificaciones,
+    sancionesTotales: totalSancionesFivb(sancionesGlobales),
     planillasAprobadas,
     pasesCompletados: pasesCompletados ?? 0,
     recaudacion,
   };
 
-  // --- Evolución 6 meses (partidos jugados y goles por mes)
+  // --- Evolución 6 meses (partidos, sets y puntos por mes)
   const fechasPartidos = jugados
     .map((m) => (m.scheduled_at ?? "").slice(0, 10))
     .filter((f) => f.length === 10);
-  const fechasGoles = golesEventos
+  const bucketPartidos = agruparEnMeses(fechasPartidos, 6);
+
+  // Fallback si hay eventos en partidos aún no marcados como jugados
+  const fechasPuntosFallback = eventos
+    .filter((e) => clasificarOrigenPunto(e) !== null)
     .map((e) => fechaPartido.get(e.match_id) ?? "")
     .filter((f) => f.length === 10);
-  const bucketPartidos = agruparEnMeses(fechasPartidos, 6);
-  const bucketGoles = agruparEnMeses(fechasGoles, 6);
+  const bucketPuntosEv = agruparEnMeses(fechasPuntosFallback, 6);
+
   const evolucion: PuntoEvolucion[] = bucketPartidos.map((p, i) => ({
     mes: p.mes,
     etiqueta: p.etiqueta,
     partidos: p.cantidad,
-    goles: bucketGoles[i]?.cantidad ?? 0,
+    sets: setsPorMes.get(p.mes) ?? 0,
+    puntos: puntosPorMes.get(p.mes) ?? bucketPuntosEv[i]?.cantidad ?? 0,
   }));
 
-  // --- Ranking goleadores (jugadores): solo goles a favor
-  const golesPorJugador = new Map<string, { cantidad: number; teamId: string }>();
-  for (const e of eventos) {
-    if (e.tipo !== "gol") continue;
-    const prev = golesPorJugador.get(e.player_id) ?? { cantidad: 0, teamId: e.team_id };
-    golesPorJugador.set(e.player_id, { cantidad: prev.cantidad + 1, teamId: e.team_id });
-  }
-  const goleadores: RankingJugador[] = Array.from(golesPorJugador.entries())
-    .map(([jugadorId, v]) => ({
-      jugadorId,
-      nombre: nombreJugador.get(jugadorId) ?? "Jugador",
-      equipo: nombreEquipo.get(v.teamId) ?? "—",
-      valor: v.cantidad,
-      detalle: `${v.cantidad} ${v.cantidad === 1 ? "gol" : "goles"}`,
-    }))
-    .sort((a, b) => b.valor - a.valor || a.nombre.localeCompare(b.nombre, "es"))
-    .slice(0, 10);
-
-  // --- Ranking disciplina (jugadores): tarjetas (roja pesa doble)
-  const tarjetasPorJugador = new Map<
+  // --- Ranking Máximos Anotadores y Especialistas (Remates, Bloqueos, Saques Ace)
+  // Nota privacidad: `error_rival` NUNCA se asigna a ningún jugador individual.
+  const puntosPorJugador = new Map<
     string,
-    { amarillas: number; rojas: number; teamId: string }
+    { total: number; teamId: string; desglose: DesglosePuntosVoley }
   >();
   for (const e of eventos) {
-    if (e.tipo !== "amarilla" && e.tipo !== "roja") continue;
-    const prev = tarjetasPorJugador.get(e.player_id) ?? {
-      amarillas: 0,
-      rojas: 0,
+    const origen = clasificarOrigenPunto(e);
+    if (!origen || origen === "error_rival" || !e.player_id) continue;
+    const prev = puntosPorJugador.get(e.player_id) ?? {
+      total: 0,
       teamId: e.team_id,
+      desglose: { remates: 0, bloqueos: 0, aces: 0, deJuego: 0 },
     };
-    if (e.tipo === "amarilla") prev.amarillas += 1;
-    else prev.rojas += 1;
-    tarjetasPorJugador.set(e.player_id, prev);
+    prev.total += 1;
+    prev.teamId = e.team_id;
+    if (origen === "remate") prev.desglose.remates += 1;
+    else if (origen === "bloqueo") prev.desglose.bloqueos += 1;
+    else if (origen === "saque_ace") prev.desglose.aces += 1;
+    else if (origen === "de_juego") prev.desglose.deJuego += 1;
+    puntosPorJugador.set(e.player_id, prev);
   }
-  const disciplinaJugadores: RankingJugador[] = Array.from(tarjetasPorJugador.entries())
+
+  const entradasAnotadores = Array.from(puntosPorJugador.entries());
+
+  const maximosAnotadores: RankingJugador[] = entradasAnotadores
     .map(([jugadorId, v]) => ({
       jugadorId,
       nombre: nombreJugador.get(jugadorId) ?? "Jugador",
       equipo: nombreEquipo.get(v.teamId) ?? "—",
-      valor: v.amarillas + v.rojas * 2,
-      detalle: `${v.amarillas} amarilla${v.amarillas === 1 ? "" : "s"} · ${v.rojas} roja${v.rojas === 1 ? "" : "s"}`,
+      valor: v.total,
+      detalle: textoDesglosePuntos(v.desglose, v.total),
+      desglose: v.desglose,
     }))
     .sort((a, b) => b.valor - a.valor || a.nombre.localeCompare(b.nombre, "es"))
     .slice(0, 10);
 
-  // --- Rankings por equipo (clubes)
-  const gfPorEquipo = new Map<string, number>();
-  const pjPorEquipo = new Map<string, number>();
-  for (const m of jugados) {
-    pjPorEquipo.set(m.home_team_id, (pjPorEquipo.get(m.home_team_id) ?? 0) + 1);
-    pjPorEquipo.set(m.away_team_id, (pjPorEquipo.get(m.away_team_id) ?? 0) + 1);
-    gfPorEquipo.set(m.home_team_id, (gfPorEquipo.get(m.home_team_id) ?? 0) + (m.home_score ?? 0));
-    gfPorEquipo.set(m.away_team_id, (gfPorEquipo.get(m.away_team_id) ?? 0) + (m.away_score ?? 0));
-  }
-  const tarjetasPorEquipo = new Map<string, { amarillas: number; rojas: number }>();
+  const construirEspecialistas = (
+    selector: (d: DesglosePuntosVoley) => number,
+    etiquetaSingular: string,
+    etiquetaPlural: string
+  ): RankingJugador[] =>
+    entradasAnotadores
+      .filter(([, v]) => selector(v.desglose) > 0)
+      .map(([jugadorId, v]) => {
+        const cant = selector(v.desglose);
+        return {
+          jugadorId,
+          nombre: nombreJugador.get(jugadorId) ?? "Jugador",
+          equipo: nombreEquipo.get(v.teamId) ?? "—",
+          valor: cant,
+          detalle: `${cant} ${cant === 1 ? etiquetaSingular : etiquetaPlural} · ${v.total} pts`,
+          desglose: v.desglose,
+        };
+      })
+      .sort((a, b) => b.valor - a.valor || a.nombre.localeCompare(b.nombre, "es"))
+      .slice(0, 10);
+
+  const mejoresRematadores = construirEspecialistas((d) => d.remates, "remate", "remates");
+  const mejoresBloqueadores = construirEspecialistas((d) => d.bloqueos, "bloqueo", "bloqueos");
+  const mejoresSacadores = construirEspecialistas((d) => d.aces, "ace", "aces");
+
+  // --- Ranking Sanciones FIVB (jugadores)
+  const sancionesPorJugador = new Map<string, AcumuladoSanciones & { teamId: string }>();
   for (const e of eventos) {
-    if (e.tipo !== "amarilla" && e.tipo !== "roja") continue;
-    const prev = tarjetasPorEquipo.get(e.team_id) ?? { amarillas: 0, rojas: 0 };
-    if (e.tipo === "amarilla") prev.amarillas += 1;
-    else prev.rojas += 1;
-    tarjetasPorEquipo.set(e.team_id, prev);
+    const cat = clasificarSancionFivb(e.tipo);
+    if (!cat || !e.player_id) continue;
+    const prev = sancionesPorJugador.get(e.player_id) ?? {
+      advertencias: 0,
+      castigos: 0,
+      expulsionesSet: 0,
+      descalificaciones: 0,
+      teamId: e.team_id,
+    };
+    if (cat === "advertencia") prev.advertencias += 1;
+    else if (cat === "castigo") prev.castigos += 1;
+    else if (cat === "expulsion_set") prev.expulsionesSet += 1;
+    else if (cat === "descalificacion") prev.descalificaciones += 1;
+    sancionesPorJugador.set(e.player_id, prev);
+  }
+
+  const sancionesJugadores: RankingJugador[] = Array.from(sancionesPorJugador.entries())
+    .map(([jugadorId, v]) => ({
+      jugadorId,
+      nombre: nombreJugador.get(jugadorId) ?? "Jugador",
+      equipo: nombreEquipo.get(v.teamId) ?? "—",
+      valor: puntajeSancionFivb(v),
+      detalle: textoSancionesFivb(v),
+    }))
+    .sort((a, b) => b.valor - a.valor || a.nombre.localeCompare(b.nombre, "es"))
+    .slice(0, 10);
+
+  // --- Rankings por equipo
+  const sancionesPorEquipo = new Map<string, AcumuladoSanciones>();
+  for (const e of eventos) {
+    const cat = clasificarSancionFivb(e.tipo);
+    if (!cat) continue;
+    const prev = sancionesPorEquipo.get(e.team_id) ?? {
+      advertencias: 0,
+      castigos: 0,
+      expulsionesSet: 0,
+      descalificaciones: 0,
+    };
+    if (cat === "advertencia") prev.advertencias += 1;
+    else if (cat === "castigo") prev.castigos += 1;
+    else if (cat === "expulsion_set") prev.expulsionesSet += 1;
+    else if (cat === "descalificacion") prev.descalificaciones += 1;
+    sancionesPorEquipo.set(e.team_id, prev);
   }
 
   const infoEquipo = (teamId: string) => ({
@@ -367,41 +781,79 @@ export async function obtenerEstadisticasGlobales(
     club: clubDeEquipo.get(teamId) ?? "—",
   });
 
-  const clubesGoleadores: RankingClub[] = Array.from(gfPorEquipo.entries())
-    .map(([teamId, gf]) => ({
-      teamId,
-      ...infoEquipo(teamId),
-      valor: gf,
-      detalle: `${promedioTexto(gf, pjPorEquipo.get(teamId) ?? 0)} por partido`,
-    }))
-    .sort((a, b) => b.valor - a.valor || a.equipo.localeCompare(b.equipo, "es"))
-    .slice(0, 10);
-
-  // Fair play: puntos de disciplina por partido (amarilla 1, roja 2), MENOR es mejor.
-  // Mínimo 3 partidos jugados para que el promedio sea representativo.
-  const clubesFairPlay: RankingClub[] = Array.from(tarjetasPorEquipo.entries())
-    .map(([teamId, t]) => {
-      const pj = pjPorEquipo.get(teamId) ?? 0;
-      const puntos = t.amarillas + t.rojas * 2;
-      return { teamId, pj, puntos, amarillas: t.amarillas, rojas: t.rojas };
+  // Equipos más efectivos (Sets / Puntos federativos 3-2-1-0)
+  const equiposMasEfectivos: RankingClub[] = Array.from(statsEquipos.entries())
+    .map(([teamId, s]) => {
+      const cocSets = calcularCocienteFederativo(s.setsFavor, s.setsContra);
+      const cocTexto =
+        s.setsContra === 0 && s.setsFavor > 0 ? "MAX" : cocSets.toFixed(2).replace(".", ",");
+      const tantosTexto = s.puntosFavor > 0 ? ` · ${s.puntosFavor} pts` : "";
+      return {
+        teamId,
+        ...infoEquipo(teamId),
+        valor: s.ptsFederativos,
+        detalle: `${s.setsFavor}-${s.setsContra} sets (Coc. ${cocTexto})${tantosTexto}`,
+        _sort: {
+          pts: s.ptsFederativos,
+          pg: s.pg,
+          cocSets,
+          pf: s.puntosFavor,
+        },
+      };
     })
-    .filter((v) => v.pj >= 3)
-    .sort((a, b) => a.puntos / a.pj - b.puntos / b.pj)
+    .sort(
+      (a, b) =>
+        b._sort.pts - a._sort.pts ||
+        b._sort.pg - a._sort.pg ||
+        b._sort.cocSets - a._sort.cocSets ||
+        b._sort.pf - a._sort.pf ||
+        a.equipo.localeCompare(b.equipo, "es")
+    )
+    .slice(0, 10)
+    .map(({ teamId, equipo, club, valor, detalle }) => ({
+      teamId,
+      equipo,
+      club,
+      valor,
+      detalle,
+    }));
+
+  // Fair play FIVB: índice de sanciones por partido (MENOR es mejor; mínimo 3 partidos jugados).
+  const equiposFairPlayCandidatos = Array.from(statsEquipos.entries())
+    .filter(([, s]) => s.pj >= 3)
+    .map(([teamId, s]) => {
+      const san = sancionesPorEquipo.get(teamId) ?? {
+        advertencias: 0,
+        castigos: 0,
+        expulsionesSet: 0,
+        descalificaciones: 0,
+      };
+      const indice = puntajeSancionFivb(san);
+      return { teamId, pj: s.pj, indice, san };
+    });
+
+  const clubesFairPlay: RankingClub[] = equiposFairPlayCandidatos
+    .sort(
+      (a, b) =>
+        a.indice / a.pj - b.indice / b.pj ||
+        b.pj - a.pj ||
+        (nombreEquipo.get(a.teamId) ?? "").localeCompare(nombreEquipo.get(b.teamId) ?? "", "es")
+    )
     .slice(0, 10)
     .map((v) => ({
       teamId: v.teamId,
       ...infoEquipo(v.teamId),
-      valor: v.puntos,
-      detalle: `${promedioTexto(v.puntos, v.pj)} pts/partido (${v.amarillas} am · ${v.rojas} ro)`,
+      valor: v.indice,
+      detalle: `${promedioTexto(v.indice, v.pj)} pts/partido (${textoSancionesFivb(v.san)})`,
     }));
 
-  // Fichas: total de tarjetas (amarillas + rojas), de mayor a menor.
-  const clubesFichas: RankingClub[] = Array.from(tarjetasPorEquipo.entries())
-    .map(([teamId, t]) => ({
+  // Sanciones FIVB acumuladas por equipo (de mayor a menor)
+  const sancionesEquipos: RankingClub[] = Array.from(sancionesPorEquipo.entries())
+    .map(([teamId, san]) => ({
       teamId,
       ...infoEquipo(teamId),
-      valor: t.amarillas + t.rojas,
-      detalle: `${t.amarillas} amarilla${t.amarillas === 1 ? "" : "s"} · ${t.rojas} roja${t.rojas === 1 ? "" : "s"}`,
+      valor: totalSancionesFivb(san),
+      detalle: textoSancionesFivb(san),
     }))
     .sort((a, b) => b.valor - a.valor || a.equipo.localeCompare(b.equipo, "es"))
     .slice(0, 10);
@@ -409,10 +861,13 @@ export async function obtenerEstadisticasGlobales(
   return {
     kpis,
     evolucion,
-    goleadores,
-    disciplinaJugadores,
-    clubesGoleadores,
+    maximosAnotadores,
+    mejoresRematadores,
+    mejoresBloqueadores,
+    mejoresSacadores,
+    sancionesJugadores,
+    equiposMasEfectivos,
     clubesFairPlay,
-    clubesFichas,
+    sancionesEquipos,
   };
 }

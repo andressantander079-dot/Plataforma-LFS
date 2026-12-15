@@ -2,6 +2,10 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { ArrowLeft, ClipboardList, Users } from "lucide-react";
 import { obtenerPlanillaEnVivo } from "@/lib/actions/planilla-en-vivo.actions";
+import {
+  listarArbitrosDisponiblesAction,
+  obtenerEstadoInicialPlanillaVoleyAction,
+} from "@/lib/actions/voley.actions";
 import { PlanillaVoleyEnVivo } from "@/components/planilla-vivo/PlanillaVoleyEnVivo";
 import { GateContrasena } from "@/components/planilla-vivo/GateContrasena";
 import { EstadoPlanillaBadge } from "@/components/planilla/VistaPlanilla";
@@ -19,7 +23,11 @@ export default async function PlanillaArbitroPage({
 }) {
   const { matchId } = await params;
 
-  const res = await obtenerPlanillaEnVivo(matchId);
+  const [res, resArbitros, resEstadoInicial] = await Promise.all([
+    obtenerPlanillaEnVivo(matchId),
+    listarArbitrosDisponiblesAction(),
+    obtenerEstadoInicialPlanillaVoleyAction(matchId),
+  ]);
   if (res.error || !res.data) redirect("/arbitro/designaciones");
 
   const planilla = res.data;
@@ -71,7 +79,12 @@ export default async function PlanillaArbitroPage({
         )}
       </div>
 
-      <PlanillaVoleyEnVivo planilla={planilla} />
+      <PlanillaVoleyEnVivo
+        planilla={planilla}
+        formatoInicial={resEstadoInicial.ok ? resEstadoInicial.formatoSets : undefined}
+        arbitrosDisponibles={resArbitros.arbitros}
+        estadoInicial={resEstadoInicial.ok ? resEstadoInicial.estadoInicial : undefined}
+      />
     </div>
   );
 

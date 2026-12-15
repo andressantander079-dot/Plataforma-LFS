@@ -71,7 +71,7 @@ export function estadoJugadorInfo(status: EstadoJugador | string | null | undefi
     case "pendiente":
       return {
         clave: "pendiente",
-        label: "Pendiente LFS",
+        label: "Pendiente FVF",
         badgeClase: "bg-amber-100 text-amber-900 border-amber-200",
         descripcion: "Enviado a Trámites en la federación. Esperando aprobación.",
       };

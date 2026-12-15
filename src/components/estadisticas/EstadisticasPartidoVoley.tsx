@@ -13,6 +13,7 @@ import {
   BarChart3,
 } from "lucide-react";
 import { TooltipFvf } from "@/components/ui/TooltipFvf";
+import { Tarjeta3DTilt } from "@/components/home/Tarjeta3DTilt";
 import type {
   EstadisticaJugadorPartido,
   EstadisticasPartidoCompletas,
@@ -118,13 +119,13 @@ function TarjetaPosterJugador({
   const srcFoto = !imgFallida && jugador?.fotoUrl ? jugador.fotoUrl : "/logo-fvf.png";
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 14 }}
-      animate={{ opacity: 1, y: 0 }}
-      whileHover={{ y: -5, scale: 1.01 }}
-      transition={{ duration: 0.22 }}
-      className={`group relative rounded-3xl overflow-hidden bg-gradient-to-br ${s.gradiente} border-2 ${s.borde} shadow-2xl text-white flex flex-col justify-between min-h-[340px]`}
-    >
+    <Tarjeta3DTilt intensidad={8} className="rounded-3xl">
+      <motion.div
+        initial={{ opacity: 0, y: 14 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.22 }}
+        className={`group relative rounded-3xl overflow-hidden bg-gradient-to-br ${s.gradiente} border-2 ${s.borde} shadow-2xl text-white flex flex-col justify-between min-h-[340px]`}
+      >
       {/* Franja superior geométrica estilo póster deportivo */}
       <div
         className="h-2.5 w-full shrink-0"
@@ -244,7 +245,8 @@ function TarjetaPosterJugador({
           backgroundImage: `repeating-linear-gradient(135deg, ${s.franja} 0px, ${s.franja} 10px, #1A2A44 10px, #1A2A44 20px)`,
         }}
       />
-    </motion.div>
+      </motion.div>
+    </Tarjeta3DTilt>
   );
 }
 
@@ -320,16 +322,17 @@ export function EstadisticasPartidoVoley({
           )}
         </div>
 
-        {/* Selector de las 3 pestañas con Tooltips */}
-        <div className="flex items-center gap-1.5 bg-white/10 p-1.5 rounded-2xl border border-white/15 flex-wrap">
+        {/* Selector de las 3 pestañas táctiles (44px+ en móvil) con Tooltips */}
+        <div className="grid grid-cols-3 sm:flex items-center gap-1.5 bg-white/10 p-1.5 rounded-2xl border border-white/15 w-full sm:w-auto">
           <TooltipFvf
             texto="Ver líderes generales del encuentro"
             detalle="Muestra anotadores, bloqueos y saques de ambos equipos (sin errores individuales)"
+            className="w-full sm:w-auto"
           >
             <button
               type="button"
               onClick={() => setPestana("partido")}
-              className={`px-3.5 py-2 rounded-xl text-xs font-black transition cursor-pointer ${
+              className={`w-full sm:w-auto min-h-[44px] sm:min-h-[38px] px-2.5 sm:px-3.5 py-2 rounded-xl text-[11px] sm:text-xs font-black transition cursor-pointer truncate ${
                 pestana === "partido"
                   ? "bg-[#F97316] text-white shadow"
                   : "text-slate-200 hover:bg-white/10"
@@ -342,103 +345,121 @@ export function EstadisticasPartidoVoley({
           <TooltipFvf
             texto={`Estadísticas exclusivas de ${nombrePropio}`}
             detalle="ÚNICA pestaña donde podés ver qué jugador/a cometió más errores (pelota afuera)"
+            className="w-full sm:w-auto"
           >
             <button
               type="button"
               onClick={() => setPestana("mi_equipo")}
-              className={`px-3.5 py-2 rounded-xl text-xs font-black transition flex items-center gap-1.5 cursor-pointer ${
+              className={`w-full sm:w-auto min-h-[44px] sm:min-h-[38px] px-2.5 sm:px-3.5 py-2 rounded-xl text-[11px] sm:text-xs font-black transition flex items-center justify-center gap-1 cursor-pointer truncate ${
                 pestana === "mi_equipo"
                   ? "bg-[#F97316] text-white shadow"
                   : "text-slate-200 hover:bg-white/10"
               }`}
             >
-              <Lock className="w-3 h-3" />
-              {miLado ? "De mi equipo" : nombrePropio}
+              {miLado && <Lock className="w-3 h-3 shrink-0" />}
+              <span className="truncate">{miLado ? "Mi equipo" : nombrePropio}</span>
             </button>
           </TooltipFvf>
 
           <TooltipFvf
             texto={`Estadísticas ofensivas de ${nombreRival}`}
             detalle="Muestra puntos, bloqueos y aces del rival (los errores individuales son privados)"
+            className="w-full sm:w-auto"
           >
             <button
               type="button"
               onClick={() => setPestana("rival")}
-              className={`px-3.5 py-2 rounded-xl text-xs font-black transition cursor-pointer ${
+              className={`w-full sm:w-auto min-h-[44px] sm:min-h-[38px] px-2.5 sm:px-3.5 py-2 rounded-xl text-[11px] sm:text-xs font-black transition cursor-pointer truncate ${
                 pestana === "rival"
                   ? "bg-[#F97316] text-white shadow"
                   : "text-slate-200 hover:bg-white/10"
               }`}
             >
-              {miLado ? "Del equipo contrario" : nombreRival}
+              <span className="truncate">{miLado ? "Rival" : nombreRival}</span>
             </button>
           </TooltipFvf>
         </div>
       </div>
 
-      {/* GRILLA DE TARJETAS DEPORTIVAS ESTILO PÓSTER CON FOTO DEL JUGADOR */}
+      {/* Indicador de swipe solo en celulares */}
+      <div className="sm:hidden flex items-center justify-between text-[11px] font-bold text-slate-500 -mb-2 px-1">
+        <span>Deslizá para ver todas las tarjetas</span>
+        <span className="text-[#F97316]">Swipe →</span>
+      </div>
+
+      {/* GRILLA DE TARJETAS DEPORTIVAS ESTILO PÓSTER CON FOTO DEL JUGADOR (Carrusel snap en móvil) */}
       <div
-        className={`grid grid-cols-1 sm:grid-cols-2 ${
+        className={`flex sm:grid sm:grid-cols-2 ${
           mostrarErroresPrivados ? "lg:grid-cols-5" : "lg:grid-cols-4"
-        } gap-4`}
+        } gap-4 overflow-x-auto sm:overflow-visible snap-x snap-mandatory pb-2 sm:pb-0 -mx-4 px-4 sm:mx-0 sm:px-0`}
       >
-        <TarjetaPosterJugador
-          etiqueta="Máximo Anotador"
-          subtitulo="Puntos totales"
-          tooltipDetalle="Jugador/a con más puntos convertidos sumando saque, bloqueo, remate y jugada"
-          valor={lideresActivos.maximoAnotador?.puntosTotales ?? 0}
-          unidad="pts"
-          jugador={lideresActivos.maximoAnotador}
-          acento="orange"
-          icono={Trophy}
-        />
+        <div className="w-[82vw] max-w-[300px] sm:w-auto sm:max-w-none shrink-0 snap-center">
+          <TarjetaPosterJugador
+            etiqueta="Máximo Anotador"
+            subtitulo="Puntos totales"
+            tooltipDetalle="Jugador/a con más puntos convertidos sumando saque, bloqueo, remate y jugada"
+            valor={lideresActivos.maximoAnotador?.puntosTotales ?? 0}
+            unidad="pts"
+            jugador={lideresActivos.maximoAnotador}
+            acento="orange"
+            icono={Trophy}
+          />
+        </div>
 
-        <TarjetaPosterJugador
-          etiqueta="Mejor Bloqueo"
-          subtitulo="Bloqueos directos"
-          tooltipDetalle="Jugador/a con mayor cantidad de puntos directos por bloqueo en la red"
-          valor={lideresActivos.mejorBloqueador?.bloqueos ?? 0}
-          unidad="blq"
-          jugador={lideresActivos.mejorBloqueador}
-          acento="blue"
-          icono={Shield}
-        />
+        <div className="w-[82vw] max-w-[300px] sm:w-auto sm:max-w-none shrink-0 snap-center">
+          <TarjetaPosterJugador
+            etiqueta="Mejor Bloqueo"
+            subtitulo="Bloqueos directos"
+            tooltipDetalle="Jugador/a con mayor cantidad de puntos directos por bloqueo en la red"
+            valor={lideresActivos.mejorBloqueador?.bloqueos ?? 0}
+            unidad="blq"
+            jugador={lideresActivos.mejorBloqueador}
+            acento="blue"
+            icono={Shield}
+          />
+        </div>
 
-        <TarjetaPosterJugador
-          etiqueta="Mejor Saque"
-          subtitulo="Puntos de saque / Ace"
-          tooltipDetalle="Jugador/a con más puntos directos de saque (Aces) registrados en Z1"
-          valor={lideresActivos.mejorSacador?.saquesAce ?? 0}
-          unidad="aces"
-          jugador={lideresActivos.mejorSacador}
-          acento="amber"
-          icono={Zap}
-        />
+        <div className="w-[82vw] max-w-[300px] sm:w-auto sm:max-w-none shrink-0 snap-center">
+          <TarjetaPosterJugador
+            etiqueta="Mejor Saque"
+            subtitulo="Puntos de saque / Ace"
+            tooltipDetalle="Jugador/a con más puntos directos de saque (Aces) registrados en Z1"
+            valor={lideresActivos.mejorSacador?.saquesAce ?? 0}
+            unidad="aces"
+            jugador={lideresActivos.mejorSacador}
+            acento="amber"
+            icono={Zap}
+          />
+        </div>
 
-        <TarjetaPosterJugador
-          etiqueta="Mejor Remate"
-          subtitulo="Puntos por remate"
-          tooltipDetalle="Jugador/a con mayor cantidad de puntos convertidos por remate"
-          valor={lideresActivos.mejorRematador?.remates ?? 0}
-          unidad="rem"
-          jugador={lideresActivos.mejorRematador}
-          acento="emerald"
-          icono={Flame}
-        />
+        <div className="w-[82vw] max-w-[300px] sm:w-auto sm:max-w-none shrink-0 snap-center">
+          <TarjetaPosterJugador
+            etiqueta="Mejor Remate"
+            subtitulo="Puntos por remate"
+            tooltipDetalle="Jugador/a con mayor cantidad de puntos convertidos por remate"
+            valor={lideresActivos.mejorRematador?.remates ?? 0}
+            unidad="rem"
+            jugador={lideresActivos.mejorRematador}
+            acento="emerald"
+            icono={Flame}
+          />
+        </div>
 
         {/* TARJETA PRIVADA DE ERRORES PROPIOS: ÚNICAMENTE EN "DE MI EQUIPO" */}
         {mostrarErroresPrivados && (
-          <TarjetaPosterJugador
-            etiqueta="Errores Propios"
-            subtitulo="Pelotas afuera / error"
-            tooltipDetalle="Dato confidencial de tu club: identifica qué jugador/a cometió más errores propios"
-            valor={lideresActivos.masErrores?.erroresPropios ?? 0}
-            unidad="err"
-            jugador={lideresActivos.masErrores}
-            acento="rose"
-            privado={true}
-            icono={AlertOctagon}
-          />
+          <div className="w-[82vw] max-w-[300px] sm:w-auto sm:max-w-none shrink-0 snap-center">
+            <TarjetaPosterJugador
+              etiqueta="Errores Propios"
+              subtitulo="Pelotas afuera / error"
+              tooltipDetalle="Dato confidencial de tu club: identifica qué jugador/a cometió más errores propios"
+              valor={lideresActivos.masErrores?.erroresPropios ?? 0}
+              unidad="err"
+              jugador={lideresActivos.masErrores}
+              acento="rose"
+              privado={true}
+              icono={AlertOctagon}
+            />
+          </div>
         )}
       </div>
 
@@ -464,11 +485,16 @@ export function EstadisticasPartidoVoley({
           ) : null}
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="min-w-full text-xs">
+        <div
+          className="overflow-x-auto"
+          role="region"
+          aria-label="Tabla de estadísticas individuales por jugador"
+          tabIndex={0}
+        >
+          <table className="min-w-[600px] w-full text-xs sm:text-sm">
             <thead>
-              <tr className="text-slate-400 font-black uppercase border-b border-slate-200 bg-slate-50/50 text-left">
-                <th className="py-3 px-4">Jugador/a</th>
+              <tr className="text-slate-400 font-black uppercase border-b border-slate-200 bg-slate-50 text-left text-[11px]">
+                <th className="py-3 px-4 sticky left-0 bg-slate-50 z-10">Jugador/a</th>
                 <th className="py-3 px-2 text-center">Equipo</th>
                 <th className="py-3 px-2 text-center">
                   <TooltipFvf texto="Puntos Totales" detalle="Suma de Saque/Ace + Bloqueo + Remate + De juego">
@@ -521,7 +547,7 @@ export function EstadisticasPartidoVoley({
               ) : (
                 jugadoresTabla.map((j) => (
                   <tr key={j.playerId} className="hover:bg-slate-50/80 transition">
-                    <td className="py-2.5 px-4">
+                    <td className="py-2.5 px-4 sticky left-0 bg-white z-10 shadow-[4px_0_8px_-6px_rgba(15,23,42,0.15)]">
                       <div className="flex items-center gap-2.5">
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img

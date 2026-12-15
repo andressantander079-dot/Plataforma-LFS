@@ -1688,24 +1688,1127 @@ export async function listarArbitrosParaOficiales(): Promise<{
 
 // ---------- Transmisión pública ----------
 
-/** Datos públicos del partido en vivo (RPC security definer). */
+export type OrigenPuntoTransmision =
+  | "saque_ace"
+  | "bloqueo"
+  | "remate"
+  | "de_juego"
+  | "error_rival";
+
+export interface SetPublicoTransmision {
+  numero: number;
+  home: number;
+  away: number;
+  finalizado: boolean;
+}
+
+export interface EventoPublicoTransmision {
+  id: string;
+  tipo: string;
+  minuto: number | null;
+  tiempo: "PT" | "ST" | null;
+  minutoTotal: number | null;
+  teamId: string;
+  jugador: string | null;
+  jugadorFotoUrl: string | null;
+  jugadorNumero: number | null;
+  relacionado: string | null;
+  asistente: string | null;
+  setNumber: number | null;
+  origenPunto: OrigenPuntoTransmision | null;
+  createdAt: string;
+}
+
+export interface ConvocadoPublicoTransmision {
+  playerId: string;
+  nombre: string;
+  teamId: string;
+  esTitular: boolean;
+  esLibero?: boolean;
+  esCapitan?: boolean;
+  numero: number | null;
+  fotoUrl?: string | null;
+  puntos?: number;
+}
+
+export interface JugadorPlantelTransmision {
+  id: string;
+  nombre: string;
+  numero: number | null;
+  fotoUrl: string | null;
+  esTitular: boolean;
+  esLibero: boolean;
+  esCapitan: boolean;
+  puntos: number;
+}
+
+export interface SponsorTransmision {
+  id: string;
+  nombre: string;
+  logoUrl?: string | null;
+  webUrl?: string | null;
+  categoria?: string;
+}
+
+export interface DatosTransmisionPublica {
+  partido: {
+    id: string;
+    estado: string;
+    liveStatus: FaseReloj;
+    esVoley: boolean;
+    homeTeamId: string;
+    awayTeamId: string;
+    relojCorriendo: boolean;
+    relojIniciadoAt: string | null;
+    relojSegundosBase: number;
+    duracionTiempoMin: number;
+    duracionEntretiempoMin: number;
+    homeScore: number | null;
+    awayScore: number | null;
+    setsLocal: number;
+    setsVisitante: number;
+    formatoSets: 3 | 5;
+    setActual: number;
+    saqueTeamId: string | null;
+    saqueLado: "home" | "away" | null;
+    scheduledAt: string | null;
+    colorLocal: string | null;
+    colorLocalSecundario: string | null;
+    colorVisitante: string | null;
+    colorVisitanteSecundario: string | null;
+    local: string;
+    visitante: string;
+    categoria: string | null;
+    torneo: string | null;
+    cancha: string | null;
+    arbitroPrincipal: string | null;
+    oficiales: { rol: string; nombre: string }[];
+    motivoEstado: string | null;
+  };
+  sets: SetPublicoTransmision[];
+  eventos: EventoPublicoTransmision[];
+  convocados: ConvocadoPublicoTransmision[];
+  plantelLocal: JugadorPlantelTransmision[];
+  plantelVisitante: JugadorPlantelTransmision[];
+  sponsors: SponsorTransmision[];
+  figura: string | null;
+}
+
+export type DatosTransmision = DatosTransmisionPublica;
+
+const LIVE_STATUS_ACTIVOS = new Set([
+  "pre_partido",
+  "primer_tiempo",
+  "entretiempo",
+  "segundo_tiempo",
+  "en_curso",
+]);
+
+const TIPOS_PUNTO_VOLEY = new Set([
+  "punto_saque",
+  "punto_bloqueo",
+  "punto_remate",
+  "punto_juego",
+  "punto_error_rival",
+]);
+
+const MAPA_ORIGEN_A_TIPO_PUBLICO: Record<string, string> = {
+  saque_ace: "punto_saque",
+  bloqueo: "punto_bloqueo",
+  remate: "punto_remate",
+  de_juego: "punto_juego",
+  error_rival: "punto_error_rival",
+};
+
+const MAPA_TIPO_A_ORIGEN_PUBLICO: Record<string, OrigenPuntoTransmision> = {
+  punto_saque: "saque_ace",
+  punto_bloqueo: "bloqueo",
+  punto_remate: "remate",
+  punto_juego: "de_juego",
+  punto_error_rival: "error_rival",
+};
+
+const ORIGENES_PUNTO_CONTABLE_JUGADOR = new Set<OrigenPuntoTransmision>([
+  "saque_ace",
+  "bloqueo",
+  "remate",
+  "de_juego",
+]);
+
+const ETIQUETA_TIER_SPONSOR: Record<string, string> = {
+  main: "Sponsor Principal",
+  platino: "Platino",
+  oro: "Oro",
+  plata: "Plata",
+  bronce: "Bronce",
+  partner: "Partner Oficial",
+};
+
+const SPONSORS_DEFAULT_FVF: SponsorTransmision[] = [
+  {
+    id: "fvf-oficial",
+    nombre: "Federación de Voleibol Fueguina",
+    logoUrl: "/logo-fvf.png",
+    webUrl: null,
+    categoria: "Organiza",
+  },
+  {
+    id: "tdf-deporte",
+    nombre: "Tierra del Fuego Deporte",
+    logoUrl: null,
+    webUrl: null,
+    categoria: "Acompaña",
+  },
+  {
+    id: "fvf-ciudades",
+    nombre: "Ushuaia · Tolhuin · Río Grande",
+    logoUrl: null,
+    webUrl: null,
+    categoria: "Vóley Provincial",
+  },
+];
+
+function normalizarOrigenPunto(
+  origen: unknown,
+  tipo: string
+): OrigenPuntoTransmision | null {
+  if (
+    origen === "saque_ace" ||
+    origen === "bloqueo" ||
+    origen === "remate" ||
+    origen === "de_juego" ||
+    origen === "error_rival"
+  ) {
+    return origen;
+  }
+  return MAPA_TIPO_A_ORIGEN_PUBLICO[tipo] ?? null;
+}
+
+function resolverFotoJugadorPublica(fotoPath: string | null | undefined): string | null {
+  if (!fotoPath) return null;
+  const limpio = fotoPath.trim();
+  if (!limpio) return null;
+  if (/^https?:\/\//i.test(limpio)) return limpio;
+  const supabaseBase = (process.env.NEXT_PUBLIC_SUPABASE_URL ?? "").replace(/\/+$/, "");
+  if (!supabaseBase) return null;
+  return `${supabaseBase}/storage/v1/object/public/fotos-jugadores/${limpio.replace(/^\/+/, "")}`;
+}
+
+function fechaDiaUshuaia(iso: string | Date): string {
+  const d = typeof iso === "string" ? new Date(iso) : iso;
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Argentina/Ushuaia",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(d);
+}
+
+function esObjetoRecord(v: unknown): v is Record<string, unknown> {
+  return Boolean(v) && typeof v === "object" && !Array.isArray(v);
+}
+
+function extraerSetsDesdeSheetData(sheetData: unknown): SetPublicoTransmision[] {
+  if (!esObjetoRecord(sheetData) || !Array.isArray(sheetData.sets)) return [];
+  const lista: SetPublicoTransmision[] = [];
+  for (const item of sheetData.sets) {
+    if (!esObjetoRecord(item)) continue;
+    const numero = Number(item.numero ?? 0);
+    if (!Number.isFinite(numero) || numero < 1 || numero > 5) continue;
+    lista.push({
+      numero,
+      home: Math.max(0, Number(item.home ?? 0) || 0),
+      away: Math.max(0, Number(item.away ?? 0) || 0),
+      finalizado: Boolean(item.finalizado),
+    });
+  }
+  return lista.sort((a, b) => a.numero - b.numero);
+}
+
+function combinarSetsPublicos(
+  dbSets: SetPublicoTransmision[],
+  sheetData: unknown
+): SetPublicoTransmision[] {
+  if (dbSets.length > 0) {
+    return [...dbSets].sort((a, b) => a.numero - b.numero);
+  }
+  return extraerSetsDesdeSheetData(sheetData);
+}
+
+function extraerColoresEquipo(
+  sheetData: unknown,
+  colorLocalDb: string | null | undefined,
+  colorVisitanteDb: string | null | undefined
+): {
+  colorLocal: string | null;
+  colorLocalSecundario: string | null;
+  colorVisitante: string | null;
+  colorVisitanteSecundario: string | null;
+} {
+  const tc = esObjetoRecord(sheetData) && esObjetoRecord(sheetData.teamColors)
+    ? sheetData.teamColors
+    : null;
+  const homeArr = tc && Array.isArray(tc.home) ? tc.home : null;
+  const awayArr = tc && Array.isArray(tc.away) ? tc.away : null;
+
+  const strHex = (v: unknown): string | null =>
+    typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v.trim()) ? v.trim() : null;
+
+  return {
+    colorLocal: strHex(colorLocalDb) ?? strHex(homeArr?.[0]) ?? null,
+    colorLocalSecundario: strHex(homeArr?.[1]) ?? null,
+    colorVisitante: strHex(colorVisitanteDb) ?? strHex(awayArr?.[0]) ?? null,
+    colorVisitanteSecundario: strHex(awayArr?.[1]) ?? null,
+  };
+}
+
+function esPartidoFinalizado(status: string | null, liveStatus: string | null): boolean {
+  return (
+    status === "jugado" ||
+    status === "wo" ||
+    status === "suspendido" ||
+    liveStatus === "finalizado"
+  );
+}
+
+function esPartidoEnVivoActivo(params: {
+  status: string | null;
+  liveStatus: string | null;
+  enVivoDesde: string | null;
+  homeScore: number | null;
+  awayScore: number | null;
+  sets: SetPublicoTransmision[];
+  tieneEventos: boolean;
+}): boolean {
+  if (esPartidoFinalizado(params.status, params.liveStatus)) return false;
+  if (params.liveStatus && LIVE_STATUS_ACTIVOS.has(params.liveStatus)) return true;
+  if (params.status === "en_curso") return true;
+  if (params.enVivoDesde) return true;
+  if (params.tieneEventos) return true;
+  if (params.sets.some((s) => s.home > 0 || s.away > 0 || s.finalizado)) return true;
+  // Compatibilidad con partidos ya iniciados antes de sincronizar live_status:
+  // si tienen fila en match_sets y marcador inicializado (0-0 en vez de null).
+  if (params.sets.length > 0 && params.homeScore !== null && params.awayScore !== null) {
+    return true;
+  }
+  return false;
+}
+
+function calcularResumenVoley(
+  sets: SetPublicoTransmision[],
+  homeScoreDb: number | null,
+  awayScoreDb: number | null,
+  status: string | null,
+  setActualDb: number | null
+): {
+  setsLocal: number;
+  setsVisitante: number;
+  setActual: number;
+  puntosLocal: number;
+  puntosVisitante: number;
+} {
+  const ganadosL = sets.filter((s) => s.finalizado && s.home > s.away).length;
+  const ganadosV = sets.filter((s) => s.finalizado && s.away > s.home).length;
+  const setsLocal =
+    sets.length > 0 && status !== "wo" ? ganadosL : (homeScoreDb ?? 0);
+  const setsVisitante =
+    sets.length > 0 && status !== "wo" ? ganadosV : (awayScoreDb ?? 0);
+
+  const setActivo = sets.find((s) => !s.finalizado) ?? sets[sets.length - 1] ?? null;
+  const setActual = setActivo?.numero ?? (setActualDb && setActualDb >= 1 ? setActualDb : 1);
+  return {
+    setsLocal,
+    setsVisitante,
+    setActual,
+    puntosLocal: setActivo?.home ?? 0,
+    puntosVisitante: setActivo?.away ?? 0,
+  };
+}
+
+/**
+ * Datos públicos del partido en vivo / finalizado.
+ * Consulta directa con `createLfsAdminClient()` seleccionando únicamente campos públicos
+ * (soporta Voleibol FVF completo: sets, parciales, saque, colores y eventos sin exponer
+ * nunca `error_player_id` ni `error_team_id`).
+ */
 export async function obtenerTransmision(matchId: string): Promise<{
-  data?: Record<string, unknown> | null;
+  data?: DatosTransmisionPublica | null;
   error?: string;
 }> {
   try {
-    const supabase = await createLfsServerClient();
-    const { data, error } = await supabase.rpc("obtener_transmision_publica", {
-      p_match_id: matchId,
+    const admin = createLfsAdminClient();
+
+    type MatchPublicRow = {
+      id: string;
+      competition_id: string;
+      home_team_id: string;
+      away_team_id: string;
+      venue_id: string | null;
+      referee_id: string | null;
+      status: string;
+      live_status: string | null;
+      reloj_corriendo: boolean | null;
+      reloj_iniciado_at: string | null;
+      reloj_segundos_base: number | null;
+      duracion_tiempo_min: number | null;
+      duracion_entretiempo_min: number | null;
+      home_score: number | null;
+      away_score: number | null;
+      scheduled_at: string | null;
+      color_local: string | null;
+      color_visitante: string | null;
+      figura_player_id: string | null;
+      motivo_estado: string | null;
+      en_vivo_desde?: string | null;
+      formato_sets?: number | null;
+      set_actual?: number | null;
+      saque_team_id?: string | null;
+      sheet_data?: unknown;
+    };
+
+    let match: MatchPublicRow | null = null;
+    const { data: matchFull, error: errFull } = await admin
+      .from("matches")
+      .select(
+        `id, competition_id, home_team_id, away_team_id, venue_id, referee_id,
+         status, live_status, reloj_corriendo, reloj_iniciado_at, reloj_segundos_base,
+         duracion_tiempo_min, duracion_entretiempo_min, home_score, away_score,
+         scheduled_at, color_local, color_visitante, figura_player_id, motivo_estado,
+         en_vivo_desde, formato_sets, set_actual, saque_team_id, sheet_data`
+      )
+      .eq("id", matchId)
+      .maybeSingle();
+
+    if (!errFull && matchFull) {
+      match = matchFull as unknown as MatchPublicRow;
+    } else {
+      const { data: matchBase, error: errBase } = await admin
+        .from("matches")
+        .select(
+          `id, competition_id, home_team_id, away_team_id, venue_id, referee_id,
+           status, live_status, reloj_corriendo, reloj_iniciado_at, reloj_segundos_base,
+           duracion_tiempo_min, duracion_entretiempo_min, home_score, away_score,
+           scheduled_at, color_local, color_visitante, figura_player_id, motivo_estado,
+           en_vivo_desde`
+        )
+        .eq("id", matchId)
+        .maybeSingle();
+      if (errBase) return { error: "No se pudo cargar la transmisión." };
+      match = (matchBase as unknown as MatchPublicRow | null) ?? null;
+    }
+
+    if (!match) return { data: null };
+
+    // Cargar sets normalizados (silencioso si la tabla no existe aún)
+    let dbSets: SetPublicoTransmision[] = [];
+    try {
+      const { data: rawSets } = await admin
+        .from("match_sets")
+        .select("set_number, home_points, away_points, finalizado")
+        .eq("match_id", matchId)
+        .order("set_number", { ascending: true });
+      dbSets = (rawSets ?? []).map((s) => ({
+        numero: Number(s.set_number),
+        home: Number(s.home_points ?? 0),
+        away: Number(s.away_points ?? 0),
+        finalizado: Boolean(s.finalizado),
+      }));
+    } catch {
+      dbSets = [];
+    }
+
+    const sets = combinarSetsPublicos(dbSets, match.sheet_data);
+
+    // Cargar eventos públicos (SIN error_player_id ni error_team_id por privacidad estricta)
+    type RawEventPublic = {
+      id: string;
+      tipo: string;
+      minuto: number | null;
+      tiempo: "PT" | "ST" | null;
+      minuto_total: number | null;
+      team_id: string;
+      player_id: string | null;
+      jugador_relacionado_id: string | null;
+      asistente_id: string | null;
+      set_number?: number | null;
+      origen_punto?: string | null;
+      created_at: string;
+    };
+
+    let rawEvents: RawEventPublic[] = [];
+    const { data: evFull, error: errEvFull } = await admin
+      .from("match_events")
+      .select(
+        "id, tipo, minuto, tiempo, minuto_total, team_id, player_id, jugador_relacionado_id, asistente_id, set_number, origen_punto, created_at"
+      )
+      .eq("match_id", matchId)
+      .order("created_at", { ascending: true });
+
+    if (!errEvFull && evFull) {
+      rawEvents = evFull as unknown as RawEventPublic[];
+    } else {
+      const { data: evBase } = await admin
+        .from("match_events")
+        .select(
+          "id, tipo, minuto, tiempo, minuto_total, team_id, player_id, jugador_relacionado_id, asistente_id, created_at"
+        )
+        .eq("match_id", matchId)
+        .order("created_at", { ascending: true });
+      rawEvents = (evBase ?? []) as unknown as RawEventPublic[];
+    }
+
+    const finalizado = esPartidoFinalizado(match.status, match.live_status);
+    const activoEnVivo = esPartidoEnVivoActivo({
+      status: match.status,
+      liveStatus: match.live_status,
+      enVivoDesde: match.en_vivo_desde ?? null,
+      homeScore: match.home_score,
+      awayScore: match.away_score,
+      sets,
+      tieneEventos: rawEvents.length > 0,
     });
-    if (error) return { error: "No se pudo cargar la transmisión." };
-    return { data: (data ?? null) as Record<string, unknown> | null };
+
+    // No exponer partidos programados que todavía no arrancaron
+    if (!finalizado && !activoEnVivo) {
+      return { data: null };
+    }
+
+    const cargarSponsors = async (): Promise<SponsorTransmision[]> => {
+      try {
+        const { data: sponsorsDb, error: errSponsors } = await admin
+          .from("sponsors")
+          .select("id, name, logo_url, website_url, tier, active, order_index")
+          .eq("active", true)
+          .order("order_index", { ascending: true })
+          .order("created_at", { ascending: false })
+          .limit(12);
+
+        if (!errSponsors && Array.isArray(sponsorsDb) && sponsorsDb.length > 0) {
+          return sponsorsDb.map((s) => ({
+            id: String(s.id),
+            nombre: String(s.name ?? "Sponsor Oficial").trim() || "Sponsor Oficial",
+            logoUrl:
+              typeof s.logo_url === "string" && s.logo_url.trim()
+                ? s.logo_url.trim()
+                : null,
+            webUrl:
+              typeof s.website_url === "string" && s.website_url.trim()
+                ? s.website_url.trim()
+                : null,
+            categoria:
+              typeof s.tier === "string"
+                ? (ETIQUETA_TIER_SPONSOR[s.tier] ?? s.tier)
+                : undefined,
+          }));
+        }
+      } catch {
+        // Fallback seguro si la tabla sponsors no existe o no está disponible
+      }
+      return SPONSORS_DEFAULT_FVF;
+    };
+
+    const [
+      { data: equipos },
+      { data: torneo },
+      { data: cancha },
+      { data: arbitro },
+      { data: oficialesRaw },
+      { data: sheet },
+      { data: figuraRow },
+      sponsors,
+    ] = await Promise.all([
+      admin
+        .from("teams")
+        .select("id, name")
+        .in("id", [match.home_team_id, match.away_team_id]),
+      admin
+        .from("competitions")
+        .select("id, name, category_id, formato_sets")
+        .eq("id", match.competition_id)
+        .maybeSingle(),
+      match.venue_id
+        ? admin.from("venues").select("name").eq("id", match.venue_id).maybeSingle()
+        : Promise.resolve({ data: null }),
+      match.referee_id
+        ? admin.from("profiles").select("full_name").eq("id", match.referee_id).maybeSingle()
+        : Promise.resolve({ data: null }),
+      admin
+        .from("match_officials")
+        .select("user_id, rol")
+        .eq("match_id", matchId)
+        .eq("designacion_estado", "aceptada"),
+      admin
+        .from("match_sheets")
+        .select("id, cuerpo_tecnico, capitan_local_id, capitan_visitante_id")
+        .eq("match_id", matchId)
+        .maybeSingle(),
+      match.figura_player_id
+        ? admin
+            .from("players")
+            .select("first_name, last_name")
+            .eq("id", match.figura_player_id)
+            .maybeSingle()
+        : Promise.resolve({ data: null }),
+      cargarSponsors(),
+    ]);
+
+    const { data: categoria } = torneo?.category_id
+      ? await admin.from("categories").select("name").eq("id", torneo.category_id).maybeSingle()
+      : { data: null };
+
+    const oficialUserIds = (oficialesRaw ?? []).map((o) => o.user_id as string);
+    const { data: perfilesOficiales } = oficialUserIds.length
+      ? await admin.from("profiles").select("id, full_name").in("id", oficialUserIds)
+      : { data: [] };
+    const nombreOficial = new Map(
+      (perfilesOficiales ?? []).map((p) => [p.id as string, (p.full_name ?? "") as string])
+    );
+
+    const oficiales: { rol: string; nombre: string }[] = (oficialesRaw ?? [])
+      .map((o) => ({
+        rol: o.rol as string,
+        nombre: nombreOficial.get(o.user_id as string) ?? "",
+      }))
+      .filter((o) => Boolean(o.nombre));
+
+    // Completar cuerpo arbitral con sheet_data.staffArbitral si falta
+    const sheetDataObj = esObjetoRecord(match.sheet_data) ? match.sheet_data : {};
+    const staffArbitral = esObjetoRecord(sheetDataObj.staffArbitral)
+      ? sheetDataObj.staffArbitral
+      : {};
+    const ct = esObjetoRecord(sheet?.cuerpo_tecnico) ? sheet.cuerpo_tecnico : {};
+
+    const arbitroPrincipal =
+      (typeof staffArbitral.arbitroPrincipalNombre === "string" &&
+      staffArbitral.arbitroPrincipalNombre.trim()
+        ? staffArbitral.arbitroPrincipalNombre.trim()
+        : null) ??
+      (arbitro?.full_name as string | null) ??
+      (typeof ct.arbitro_principal_nombre === "string" && ct.arbitro_principal_nombre.trim()
+        ? ct.arbitro_principal_nombre.trim()
+        : null);
+
+    const segundoNombre =
+      typeof staffArbitral.segundoArbitroNombre === "string" &&
+      staffArbitral.segundoArbitroNombre.trim()
+        ? staffArbitral.segundoArbitroNombre.trim()
+        : typeof ct.segundo_arbitro === "string" && ct.segundo_arbitro.trim()
+          ? ct.segundo_arbitro.trim()
+          : null;
+    if (segundoNombre && !oficiales.some((o) => o.rol === "segundo_arbitro")) {
+      oficiales.push({ rol: "segundo_arbitro", nombre: segundoNombre });
+    }
+
+    const planilleroNombre =
+      typeof staffArbitral.planilleroNombre === "string" &&
+      staffArbitral.planilleroNombre.trim()
+        ? staffArbitral.planilleroNombre.trim()
+        : typeof ct.planillero_nombre === "string" && ct.planillero_nombre.trim()
+          ? ct.planillero_nombre.trim()
+          : null;
+    if (planilleroNombre && !oficiales.some((o) => o.rol === "planillero")) {
+      oficiales.push({ rol: "planillero", nombre: planilleroNombre });
+    }
+
+    // Extraer metadatos en vivo de planteles desde sheet_data (titulares en cancha, líberos, capitanes, dorsales)
+    type MetaSheetJugador = {
+      teamId: string;
+      nombre: string | null;
+      numero: number | null;
+      esLibero: boolean;
+      esCapitan: boolean;
+    };
+    const metaSheetJugador = new Map<string, MetaSheetJugador>();
+    const enCanchaHomeIds = new Set<string>();
+    const enCanchaAwayIds = new Set<string>();
+
+    const registrarListaSheet = (
+      lista: unknown,
+      teamId: string,
+      enCanchaSet?: Set<string>
+    ) => {
+      if (!Array.isArray(lista)) return;
+      for (const item of lista) {
+        if (!esObjetoRecord(item)) continue;
+        const pid = typeof item.id === "string" ? item.id.trim() : "";
+        if (!pid) continue;
+        if (enCanchaSet) enCanchaSet.add(pid);
+        const previo = metaSheetJugador.get(pid);
+        const numeroRaw =
+          typeof item.numero === "number" && Number.isFinite(item.numero)
+            ? item.numero
+            : null;
+        const nombreRaw =
+          typeof item.nombre === "string" && item.nombre.trim()
+            ? item.nombre.trim()
+            : null;
+        metaSheetJugador.set(pid, {
+          teamId,
+          nombre: nombreRaw ?? previo?.nombre ?? null,
+          numero: numeroRaw ?? previo?.numero ?? null,
+          esLibero: Boolean(item.esLibero) || Boolean(previo?.esLibero),
+          esCapitan: Boolean(item.esCapitan) || Boolean(previo?.esCapitan),
+        });
+      }
+    };
+
+    registrarListaSheet(sheetDataObj.posHome, match.home_team_id, enCanchaHomeIds);
+    registrarListaSheet(sheetDataObj.benchHome, match.home_team_id);
+    registrarListaSheet(sheetDataObj.posAway, match.away_team_id, enCanchaAwayIds);
+    registrarListaSheet(sheetDataObj.benchAway, match.away_team_id);
+
+    // Convocados públicos (match_sheet_players)
+    type ConvRow = {
+      player_id: string;
+      team_id: string;
+      es_titular: boolean | null;
+      numero_camiseta: number | null;
+      es_libero?: boolean | null;
+    };
+    let convRaw: ConvRow[] = [];
+
+    if (sheet?.id) {
+      const { data: convFull, error: errConvFull } = await admin
+        .from("match_sheet_players")
+        .select("player_id, team_id, es_titular, numero_camiseta, es_libero")
+        .eq("sheet_id", sheet.id);
+      if (!errConvFull && convFull) {
+        convRaw = convFull as unknown as ConvRow[];
+      } else {
+        const { data: convBase } = await admin
+          .from("match_sheet_players")
+          .select("player_id, team_id, es_titular, numero_camiseta")
+          .eq("sheet_id", sheet.id);
+        convRaw = (convBase ?? []) as unknown as ConvRow[];
+      }
+    }
+
+    // Fallback de eventos desde sheet_data.pointEvents si match_events está vacío
+    const pointEventsFallback =
+      rawEvents.length === 0 && Array.isArray(sheetDataObj.pointEvents)
+        ? (sheetDataObj.pointEvents as Array<Record<string, unknown>>)
+        : [];
+
+    // Reunir todos los playerIds necesarios (convocados, sheet_data y eventos públicos no error_rival)
+    const idsJugadores = new Set<string>();
+    for (const c of convRaw) {
+      if (c.player_id) idsJugadores.add(c.player_id);
+    }
+    for (const pid of metaSheetJugador.keys()) {
+      idsJugadores.add(pid);
+    }
+    for (const e of rawEvents) {
+      const origenNorm = normalizarOrigenPunto(e.origen_punto, e.tipo);
+      const esErrorRival = e.tipo === "punto_error_rival" || origenNorm === "error_rival";
+      if (esErrorRival) continue;
+      if (e.player_id) idsJugadores.add(e.player_id);
+      if (e.jugador_relacionado_id) idsJugadores.add(e.jugador_relacionado_id);
+      if (e.asistente_id) idsJugadores.add(e.asistente_id);
+    }
+    for (const item of pointEventsFallback) {
+      if (item.origen === "error_rival") continue;
+      const pid = typeof item.scorerPlayerId === "string" ? item.scorerPlayerId : null;
+      if (pid) idsJugadores.add(pid);
+    }
+
+    const nombreJugador = new Map<string, string>();
+    const fotoJugador = new Map<string, string | null>();
+    const numeroDesdePlayers = new Map<string, number | null>();
+
+    type PlayerPublicRow = {
+      id: string;
+      first_name: string | null;
+      last_name: string | null;
+      foto_path?: string | null;
+      numero_camiseta?: number | null;
+      team_id?: string | null;
+    };
+
+    const registrarJugadorDb = (p: PlayerPublicRow) => {
+      const nombre = `${p.first_name ?? ""} ${p.last_name ?? ""}`.trim();
+      if (nombre) nombreJugador.set(p.id, nombre);
+      fotoJugador.set(p.id, resolverFotoJugadorPublica(p.foto_path));
+      if (typeof p.numero_camiseta === "number" && Number.isFinite(p.numero_camiseta)) {
+        numeroDesdePlayers.set(p.id, p.numero_camiseta);
+      }
+    };
+
+    if (idsJugadores.size > 0) {
+      const idsArr = [...idsJugadores];
+      const { data: jugadoresFull, error: errJugFull } = await admin
+        .from("players")
+        .select("id, first_name, last_name, foto_path, numero_camiseta")
+        .in("id", idsArr);
+      if (!errJugFull && jugadoresFull) {
+        for (const p of jugadoresFull as unknown as PlayerPublicRow[]) {
+          registrarJugadorDb(p);
+        }
+      } else {
+        const { data: jugadoresBase } = await admin
+          .from("players")
+          .select("id, first_name, last_name, foto_path")
+          .in("id", idsArr);
+        for (const p of (jugadoresBase ?? []) as unknown as PlayerPublicRow[]) {
+          registrarJugadorDb(p);
+        }
+      }
+    }
+
+    // Si algún equipo no tiene jugadores en match_sheet_players ni en sheet_data, cargar plantel base desde players
+    const equiposSinConvocados: string[] = [];
+    for (const tid of [match.home_team_id, match.away_team_id]) {
+      const tieneConv = convRaw.some((c) => c.team_id === tid);
+      const tieneSheet = [...metaSheetJugador.values()].some((m) => m.teamId === tid);
+      if (!tieneConv && !tieneSheet) equiposSinConvocados.push(tid);
+    }
+
+    const jugadoresFallbackEquipo: Array<{ playerId: string; teamId: string }> = [];
+    if (equiposSinConvocados.length > 0) {
+      const { data: fbFull, error: errFbFull } = await admin
+        .from("players")
+        .select("id, first_name, last_name, foto_path, numero_camiseta, team_id")
+        .in("team_id", equiposSinConvocados);
+      const fbRows =
+        !errFbFull && fbFull
+          ? (fbFull as unknown as PlayerPublicRow[])
+          : (((
+              await admin
+                .from("players")
+                .select("id, first_name, last_name, foto_path, team_id")
+                .in("team_id", equiposSinConvocados)
+            ).data ?? []) as unknown as PlayerPublicRow[]);
+      for (const p of fbRows) {
+        if (!p.team_id) continue;
+        registrarJugadorDb(p);
+        jugadoresFallbackEquipo.push({ playerId: p.id, teamId: p.team_id });
+      }
+    }
+
+    // Mapa unificado de dorsales (prioridad: match_sheet_players > sheet_data > players)
+    const numeroJugador = new Map<string, number | null>();
+    for (const [pid, num] of numeroDesdePlayers.entries()) {
+      numeroJugador.set(pid, num);
+    }
+    for (const [pid, meta] of metaSheetJugador.entries()) {
+      if (meta.numero !== null) numeroJugador.set(pid, meta.numero);
+    }
+    for (const c of convRaw) {
+      if (c.numero_camiseta !== null && c.numero_camiseta !== undefined) {
+        numeroJugador.set(c.player_id, c.numero_camiseta);
+      }
+    }
+
+    // Calcular puntos por jugador (solo saque/bloqueo/remate/juego; NUNCA error_rival)
+    const puntosPorJugador = new Map<string, number>();
+    const sumarPuntoJugador = (
+      pid: string | null | undefined,
+      origenPunto: OrigenPuntoTransmision | null
+    ) => {
+      if (!pid || !origenPunto) return;
+      if (!ORIGENES_PUNTO_CONTABLE_JUGADOR.has(origenPunto)) return;
+      puntosPorJugador.set(pid, (puntosPorJugador.get(pid) ?? 0) + 1);
+    };
+
+    const eventos: EventoPublicoTransmision[] =
+      rawEvents.length > 0
+        ? rawEvents.map((e) => {
+            const origenPunto = normalizarOrigenPunto(e.origen_punto, e.tipo);
+            const esErrorRival =
+              e.tipo === "punto_error_rival" || origenPunto === "error_rival";
+            if (!esErrorRival) {
+              sumarPuntoJugador(e.player_id, origenPunto);
+            }
+            return {
+              id: e.id,
+              tipo: e.tipo,
+              minuto: e.minuto ?? null,
+              tiempo: e.tiempo ?? null,
+              minutoTotal: e.minuto_total ?? null,
+              teamId: e.team_id,
+              // Privacidad pública: NUNCA revelar jugador, foto ni dorsal en error rival
+              jugador:
+                esErrorRival || !e.player_id
+                  ? null
+                  : (nombreJugador.get(e.player_id) ??
+                      metaSheetJugador.get(e.player_id)?.nombre ??
+                      null),
+              jugadorFotoUrl:
+                esErrorRival || !e.player_id
+                  ? null
+                  : (fotoJugador.get(e.player_id) ?? null),
+              jugadorNumero:
+                esErrorRival || !e.player_id
+                  ? null
+                  : (numeroJugador.get(e.player_id) ?? null),
+              relacionado:
+                esErrorRival || !e.jugador_relacionado_id
+                  ? null
+                  : (nombreJugador.get(e.jugador_relacionado_id) ?? null),
+              asistente:
+                esErrorRival || !e.asistente_id
+                  ? null
+                  : (nombreJugador.get(e.asistente_id) ?? null),
+              setNumber: e.set_number ?? null,
+              origenPunto,
+              createdAt: e.created_at,
+            };
+          })
+        : pointEventsFallback
+            .filter((item) => typeof item.origen === "string" && typeof item.scoringTeamId === "string")
+            .map((item, idx) => {
+              const origenRaw = String(item.origen);
+              const tipo = MAPA_ORIGEN_A_TIPO_PUBLICO[origenRaw] ?? "punto_juego";
+              const origenPunto = normalizarOrigenPunto(origenRaw, tipo);
+              const esErrorRival =
+                origenRaw === "error_rival" || origenPunto === "error_rival";
+              const scorerId =
+                !esErrorRival && typeof item.scorerPlayerId === "string"
+                  ? item.scorerPlayerId
+                  : null;
+              if (!esErrorRival) {
+                sumarPuntoJugador(scorerId, origenPunto);
+              }
+              return {
+                id: typeof item.id === "string" ? item.id : `pt-${idx}`,
+                tipo,
+                minuto: null,
+                tiempo: null,
+                minutoTotal: null,
+                teamId: String(item.scoringTeamId),
+                // Privacidad pública: NUNCA revelar jugador, foto ni dorsal en error rival
+                jugador: scorerId
+                  ? (nombreJugador.get(scorerId) ??
+                      metaSheetJugador.get(scorerId)?.nombre ??
+                      null)
+                  : null,
+                jugadorFotoUrl: scorerId ? (fotoJugador.get(scorerId) ?? null) : null,
+                jugadorNumero: scorerId ? (numeroJugador.get(scorerId) ?? null) : null,
+                relacionado: null,
+                asistente: null,
+                setNumber: typeof item.setNumber === "number" ? item.setNumber : 1,
+                origenPunto,
+                createdAt:
+                  typeof item.createdAt === "string" ? item.createdAt : new Date().toISOString(),
+              };
+            });
+
+    // Construir convocados, plantelLocal y plantelVisitante completos
+    const capitanLocalId = (sheet?.capitan_local_id as string | null) ?? null;
+    const capitanVisitanteId = (sheet?.capitan_visitante_id as string | null) ?? null;
+
+    const convocadosPorId = new Map<string, ConvocadoPublicoTransmision>();
+    const agregarJugadorPlantel = (params: {
+      playerId: string;
+      teamId: string;
+      esTitularDb?: boolean;
+      esLiberoDb?: boolean;
+    }) => {
+      if (convocadosPorId.has(params.playerId)) return;
+      const meta = metaSheetJugador.get(params.playerId);
+      const esLocal = params.teamId === match.home_team_id;
+      const enCanchaSet = esLocal ? enCanchaHomeIds : enCanchaAwayIds;
+      const capitanEquipoId = esLocal ? capitanLocalId : capitanVisitanteId;
+
+      const esTitular =
+        enCanchaSet.size > 0
+          ? enCanchaSet.has(params.playerId)
+          : Boolean(params.esTitularDb);
+      const esLibero = Boolean(params.esLiberoDb) || Boolean(meta?.esLibero);
+      const esCapitan = capitanEquipoId
+        ? capitanEquipoId === params.playerId
+        : Boolean(meta?.esCapitan);
+      const numero = numeroJugador.get(params.playerId) ?? null;
+      const fotoUrl = fotoJugador.get(params.playerId) ?? null;
+      const puntos = puntosPorJugador.get(params.playerId) ?? 0;
+
+      convocadosPorId.set(params.playerId, {
+        playerId: params.playerId,
+        nombre: nombreJugador.get(params.playerId) ?? meta?.nombre ?? "Jugador",
+        teamId: params.teamId,
+        esTitular,
+        esLibero,
+        esCapitan,
+        numero,
+        fotoUrl,
+        puntos,
+      });
+    };
+
+    for (const c of convRaw) {
+      agregarJugadorPlantel({
+        playerId: c.player_id,
+        teamId: c.team_id,
+        esTitularDb: Boolean(c.es_titular),
+        esLiberoDb: Boolean(c.es_libero),
+      });
+    }
+    for (const [pid, meta] of metaSheetJugador.entries()) {
+      agregarJugadorPlantel({
+        playerId: pid,
+        teamId: meta.teamId,
+        esLiberoDb: meta.esLibero,
+      });
+    }
+    for (const fb of jugadoresFallbackEquipo) {
+      agregarJugadorPlantel({
+        playerId: fb.playerId,
+        teamId: fb.teamId,
+      });
+    }
+
+    const convocados: ConvocadoPublicoTransmision[] = [...convocadosPorId.values()].sort(
+      (a, b) => (a.numero ?? 999) - (b.numero ?? 999)
+    );
+
+    const ordenarPlantel = (
+      a: JugadorPlantelTransmision,
+      b: JugadorPlantelTransmision
+    ) => {
+      if (a.esTitular !== b.esTitular) return a.esTitular ? -1 : 1;
+      const diffNum = (a.numero ?? 999) - (b.numero ?? 999);
+      if (diffNum !== 0) return diffNum;
+      return a.nombre.localeCompare(b.nombre, "es");
+    };
+
+    const aJugadorPlantel = (c: ConvocadoPublicoTransmision): JugadorPlantelTransmision => ({
+      id: c.playerId,
+      nombre: c.nombre,
+      numero: c.numero,
+      fotoUrl: c.fotoUrl ?? null,
+      esTitular: c.esTitular,
+      esLibero: Boolean(c.esLibero),
+      esCapitan: Boolean(c.esCapitan),
+      puntos: c.puntos ?? 0,
+    });
+
+    const plantelLocal: JugadorPlantelTransmision[] = convocados
+      .filter((c) => c.teamId === match.home_team_id)
+      .map(aJugadorPlantel)
+      .sort(ordenarPlantel);
+
+    const plantelVisitante: JugadorPlantelTransmision[] = convocados
+      .filter((c) => c.teamId === match.away_team_id)
+      .map(aJugadorPlantel)
+      .sort(ordenarPlantel);
+
+    const localObj = (equipos ?? []).find((t) => t.id === match.home_team_id);
+    const visitanteObj = (equipos ?? []).find((t) => t.id === match.away_team_id);
+
+    const resumenVoley = calcularResumenVoley(
+      sets,
+      match.home_score,
+      match.away_score,
+      match.status,
+      match.set_actual ?? null
+    );
+
+    const formatoRaw =
+      match.formato_sets ??
+      (typeof sheetDataObj.formatoSets === "number" ? sheetDataObj.formatoSets : null) ??
+      (torneo?.formato_sets as number | null | undefined);
+    const formatoSets: 3 | 5 = formatoRaw === 3 ? 3 : 5;
+
+    // Determinar quién está al saque (DB → sheet_data → último punto anotado)
+    let saqueTeamId: string | null = match.saque_team_id ?? null;
+    if (!saqueTeamId) {
+      if (sheetDataObj.servingTeam === "home") saqueTeamId = match.home_team_id;
+      else if (sheetDataObj.servingTeam === "away") saqueTeamId = match.away_team_id;
+    }
+    if (!saqueTeamId && !finalizado) {
+      for (let i = eventos.length - 1; i >= 0; i -= 1) {
+        if (TIPOS_PUNTO_VOLEY.has(eventos[i].tipo)) {
+          saqueTeamId = eventos[i].teamId;
+          break;
+        }
+      }
+    }
+    const saqueLado: "home" | "away" | null =
+      saqueTeamId === match.home_team_id
+        ? "home"
+        : saqueTeamId === match.away_team_id
+          ? "away"
+          : null;
+
+    const colores = extraerColoresEquipo(
+      match.sheet_data,
+      match.color_local,
+      match.color_visitante
+    );
+
+    const tieneEventosFutsal = eventos.some(
+      (e) => e.tipo === "gol" || e.tipo === "gol_en_contra"
+    );
+    const tieneActividadVoley =
+      sets.length > 0 ||
+      eventos.some((e) => TIPOS_PUNTO_VOLEY.has(e.tipo)) ||
+      match.formato_sets === 3 ||
+      match.formato_sets === 5 ||
+      esObjetoRecord(sheetDataObj.teamColors) ||
+      Boolean(match.saque_team_id);
+    const esVoley = tieneActividadVoley || !tieneEventosFutsal;
+
+    const liveStatusEfectivo: FaseReloj = finalizado
+      ? "finalizado"
+      : match.live_status && match.live_status !== "sin_iniciar"
+        ? (match.live_status as FaseReloj)
+        : "primer_tiempo";
+
+    return {
+      data: {
+        partido: {
+          id: match.id,
+          estado: match.status,
+          liveStatus: liveStatusEfectivo,
+          esVoley,
+          homeTeamId: match.home_team_id,
+          awayTeamId: match.away_team_id,
+          relojCorriendo: Boolean(match.reloj_corriendo),
+          relojIniciadoAt: match.reloj_iniciado_at ?? null,
+          relojSegundosBase: match.reloj_segundos_base ?? 0,
+          duracionTiempoMin: match.duracion_tiempo_min ?? 25,
+          duracionEntretiempoMin: match.duracion_entretiempo_min ?? 10,
+          homeScore: resumenVoley.setsLocal,
+          awayScore: resumenVoley.setsVisitante,
+          setsLocal: resumenVoley.setsLocal,
+          setsVisitante: resumenVoley.setsVisitante,
+          formatoSets,
+          setActual: resumenVoley.setActual,
+          saqueTeamId,
+          saqueLado,
+          scheduledAt: match.scheduled_at ?? null,
+          colorLocal: colores.colorLocal,
+          colorLocalSecundario: colores.colorLocalSecundario,
+          colorVisitante: colores.colorVisitante,
+          colorVisitanteSecundario: colores.colorVisitanteSecundario,
+          local: (localObj?.name as string) ?? "Local",
+          visitante: (visitanteObj?.name as string) ?? "Visitante",
+          categoria: (categoria?.name as string | null) ?? null,
+          torneo: (torneo?.name as string | null) ?? null,
+          cancha: (cancha?.name as string | null) ?? null,
+          arbitroPrincipal,
+          oficiales,
+          motivoEstado: match.motivo_estado ?? null,
+        },
+        sets,
+        eventos,
+        convocados,
+        plantelLocal,
+        plantelVisitante,
+        sponsors,
+        figura: figuraRow ? `${figuraRow.first_name} ${figuraRow.last_name}`.trim() : null,
+      },
+    };
   } catch (e) {
     return { error: e instanceof Error ? e.message : "Error inesperado." };
   }
 }
 
-/** En vivo + próximos de hoy + últimos resultados (para la home). */
+/**
+ * En vivo + próximos de hoy + últimos resultados (para la Home y /en-vivo).
+ * Consulta directa con `createLfsAdminClient()` solo con campos públicos,
+ * detectando partidos de Voleibol activos por `live_status`, `status`,
+ * `en_vivo_desde`, `match_sets` o `match_events`.
+ */
 export async function obtenerSeccionEnVivo(): Promise<{
   data?: {
     enVivo: Record<string, unknown>[];
@@ -1715,15 +2818,273 @@ export async function obtenerSeccionEnVivo(): Promise<{
   error?: string;
 }> {
   try {
-    const supabase = await createLfsServerClient();
-    const { data, error } = await supabase.rpc("obtener_partidos_en_vivo");
-    if (error) return { error: "No se pudo cargar la sección en vivo." };
-    const d = (data ?? {}) as Record<string, unknown>;
+    const admin = createLfsAdminClient();
+
+    type MatchResumenRow = {
+      id: string;
+      status: string;
+      live_status: string | null;
+      scheduled_at: string | null;
+      home_score: number | null;
+      away_score: number | null;
+      home_team_id: string;
+      away_team_id: string;
+      competition_id: string;
+      venue_id: string | null;
+      referee_id: string | null;
+      color_local: string | null;
+      color_visitante: string | null;
+      en_vivo_desde?: string | null;
+      formato_sets?: number | null;
+      set_actual?: number | null;
+      saque_team_id?: string | null;
+      sheet_data?: unknown;
+    };
+
+    let partidos: MatchResumenRow[] = [];
+    const { data: fullRows, error: errFull } = await admin
+      .from("matches")
+      .select(
+        `id, status, live_status, scheduled_at, home_score, away_score,
+         home_team_id, away_team_id, competition_id, venue_id, referee_id,
+         color_local, color_visitante, en_vivo_desde, formato_sets,
+         set_actual, saque_team_id, sheet_data`
+      )
+      .order("scheduled_at", { ascending: false, nullsFirst: false })
+      .limit(200);
+
+    if (!errFull && fullRows) {
+      partidos = fullRows as unknown as MatchResumenRow[];
+    } else {
+      const { data: baseRows, error: errBase } = await admin
+        .from("matches")
+        .select(
+          `id, status, live_status, scheduled_at, home_score, away_score,
+           home_team_id, away_team_id, competition_id, venue_id, referee_id,
+           color_local, color_visitante, en_vivo_desde`
+        )
+        .order("scheduled_at", { ascending: false, nullsFirst: false })
+        .limit(200);
+      if (errBase) return { error: "No se pudo cargar la sección en vivo." };
+      partidos = (baseRows ?? []) as unknown as MatchResumenRow[];
+    }
+
+    if (partidos.length === 0) {
+      return { data: { enVivo: [], proximosHoy: [], ultimosResultados: [] } };
+    }
+
+    const noFinalizadosIds = partidos
+      .filter((m) => !esPartidoFinalizado(m.status, m.live_status))
+      .map((m) => m.id);
+    const finalizadosRecientesIds = partidos
+      .filter((m) => m.live_status === "finalizado" || m.status === "jugado" || m.status === "wo")
+      .slice(0, 12)
+      .map((m) => m.id);
+
+    const idsParaSets = [...new Set([...noFinalizadosIds, ...finalizadosRecientesIds])];
+
+    const setsPorMatch = new Map<string, SetPublicoTransmision[]>();
+    if (idsParaSets.length > 0) {
+      try {
+        const { data: allSets } = await admin
+          .from("match_sets")
+          .select("match_id, set_number, home_points, away_points, finalizado")
+          .in("match_id", idsParaSets)
+          .order("set_number", { ascending: true });
+        for (const s of allSets ?? []) {
+          const mid = s.match_id as string;
+          const lista = setsPorMatch.get(mid) ?? [];
+          lista.push({
+            numero: Number(s.set_number),
+            home: Number(s.home_points ?? 0),
+            away: Number(s.away_points ?? 0),
+            finalizado: Boolean(s.finalizado),
+          });
+          setsPorMatch.set(mid, lista);
+        }
+      } catch {
+        // fallback a sheet_data.sets
+      }
+    }
+
+    // Detectar también partidos no finalizados que ya tienen eventos registrados en match_events
+    const matchesConEventos = new Set<string>();
+    const ultimoTeamEventoPorMatch = new Map<string, string>();
+    if (noFinalizadosIds.length > 0) {
+      const { data: evsActivos } = await admin
+        .from("match_events")
+        .select("match_id, team_id, tipo, created_at")
+        .in("match_id", noFinalizadosIds)
+        .order("created_at", { ascending: false })
+        .limit(300);
+      for (const e of evsActivos ?? []) {
+        const mid = e.match_id as string;
+        matchesConEventos.add(mid);
+        if (!ultimoTeamEventoPorMatch.has(mid) && TIPOS_PUNTO_VOLEY.has(e.tipo as string)) {
+          ultimoTeamEventoPorMatch.set(mid, e.team_id as string);
+        }
+      }
+    }
+
+    const hoyUshuaia = fechaDiaUshuaia(new Date());
+
+    const enVivoRows: MatchResumenRow[] = [];
+    const proximosHoyRows: MatchResumenRow[] = [];
+    const ultimosRows: MatchResumenRow[] = [];
+
+    for (const m of partidos) {
+      const setsM = combinarSetsPublicos(setsPorMatch.get(m.id) ?? [], m.sheet_data);
+      const finalizado = esPartidoFinalizado(m.status, m.live_status);
+      const vivo = esPartidoEnVivoActivo({
+        status: m.status,
+        liveStatus: m.live_status,
+        enVivoDesde: m.en_vivo_desde ?? null,
+        homeScore: m.home_score,
+        awayScore: m.away_score,
+        sets: setsM,
+        tieneEventos: matchesConEventos.has(m.id),
+      });
+
+      if (vivo) {
+        enVivoRows.push(m);
+      } else if (finalizado) {
+        if (m.live_status === "finalizado" || m.status === "jugado" || m.status === "wo") {
+          ultimosRows.push(m);
+        }
+      } else if (m.status === "programado" && m.scheduled_at) {
+        if (fechaDiaUshuaia(m.scheduled_at) === hoyUshuaia) {
+          proximosHoyRows.push(m);
+        }
+      }
+    }
+
+    enVivoRows.sort((a, b) =>
+      (a.scheduled_at ?? "").localeCompare(b.scheduled_at ?? "")
+    );
+    proximosHoyRows.sort((a, b) =>
+      (a.scheduled_at ?? "").localeCompare(b.scheduled_at ?? "")
+    );
+    const ultimosTop = ultimosRows.slice(0, 8);
+
+    const relevantes = [...enVivoRows, ...proximosHoyRows, ...ultimosTop];
+    if (relevantes.length === 0) {
+      return { data: { enVivo: [], proximosHoy: [], ultimosResultados: [] } };
+    }
+
+    const teamIds = [
+      ...new Set(relevantes.flatMap((m) => [m.home_team_id, m.away_team_id])),
+    ];
+    const compIds = [...new Set(relevantes.map((m) => m.competition_id))];
+    const venueIds = [...new Set(relevantes.map((m) => m.venue_id).filter(Boolean) as string[])];
+    const refIds = [...new Set(relevantes.map((m) => m.referee_id).filter(Boolean) as string[])];
+
+    const [{ data: teams }, { data: comps }, { data: venues }, { data: refs }] =
+      await Promise.all([
+        teamIds.length
+          ? admin.from("teams").select("id, name").in("id", teamIds)
+          : Promise.resolve({ data: [] }),
+        compIds.length
+          ? admin.from("competitions").select("id, name, category_id, formato_sets").in("id", compIds)
+          : Promise.resolve({ data: [] }),
+        venueIds.length
+          ? admin.from("venues").select("id, name").in("id", venueIds)
+          : Promise.resolve({ data: [] }),
+        refIds.length
+          ? admin.from("profiles").select("id, full_name").in("id", refIds)
+          : Promise.resolve({ data: [] }),
+      ]);
+
+    const catIds = [
+      ...new Set(
+        (comps ?? []).map((c) => c.category_id as string | null).filter(Boolean) as string[]
+      ),
+    ];
+    const { data: cats } = catIds.length
+      ? await admin.from("categories").select("id, name").in("id", catIds)
+      : { data: [] };
+
+    const teamName = new Map((teams ?? []).map((t) => [t.id as string, t.name as string]));
+    const venueName = new Map((venues ?? []).map((v) => [v.id as string, v.name as string]));
+    const refName = new Map((refs ?? []).map((r) => [r.id as string, (r.full_name ?? "") as string]));
+    const catName = new Map((cats ?? []).map((c) => [c.id as string, c.name as string]));
+    const compInfo = new Map(
+      (comps ?? []).map((c) => [
+        c.id as string,
+        {
+          name: c.name as string,
+          categoryId: (c.category_id ?? null) as string | null,
+          formatoSets: (c.formato_sets ?? null) as number | null,
+        },
+      ])
+    );
+
+    const mapearPartido = (m: MatchResumenRow, esVivo: boolean): Record<string, unknown> => {
+      const setsM = combinarSetsPublicos(setsPorMatch.get(m.id) ?? [], m.sheet_data);
+      const resumen = calcularResumenVoley(
+        setsM,
+        m.home_score,
+        m.away_score,
+        m.status,
+        m.set_actual ?? null
+      );
+      const comp = compInfo.get(m.competition_id);
+      const sheetObj = esObjetoRecord(m.sheet_data) ? m.sheet_data : {};
+      const staffArbitral = esObjetoRecord(sheetObj.staffArbitral) ? sheetObj.staffArbitral : {};
+      const arbitroNombre =
+        (typeof staffArbitral.arbitroPrincipalNombre === "string" &&
+        staffArbitral.arbitroPrincipalNombre.trim()
+          ? staffArbitral.arbitroPrincipalNombre.trim()
+          : null) ??
+        (m.referee_id ? (refName.get(m.referee_id) || null) : null);
+
+      const colores = extraerColoresEquipo(m.sheet_data, m.color_local, m.color_visitante);
+
+      let saqueTeamId: string | null = m.saque_team_id ?? null;
+      if (!saqueTeamId) {
+        if (sheetObj.servingTeam === "home") saqueTeamId = m.home_team_id;
+        else if (sheetObj.servingTeam === "away") saqueTeamId = m.away_team_id;
+        else if (esVivo) saqueTeamId = ultimoTeamEventoPorMatch.get(m.id) ?? null;
+      }
+      const saqueLado: "home" | "away" | null =
+        saqueTeamId === m.home_team_id
+          ? "home"
+          : saqueTeamId === m.away_team_id
+            ? "away"
+            : null;
+
+      return {
+        id: m.id,
+        status: m.status,
+        live_status: esVivo
+          ? m.live_status && m.live_status !== "sin_iniciar"
+            ? m.live_status
+            : "primer_tiempo"
+          : (m.live_status ?? "sin_iniciar"),
+        scheduled_at: m.scheduled_at,
+        home_score: resumen.setsLocal,
+        away_score: resumen.setsVisitante,
+        local: teamName.get(m.home_team_id) ?? "Local",
+        visitante: teamName.get(m.away_team_id) ?? "Visitante",
+        categoria: comp?.categoryId ? (catName.get(comp.categoryId) ?? null) : null,
+        torneo: comp?.name ?? null,
+        cancha: m.venue_id ? (venueName.get(m.venue_id) ?? null) : null,
+        arbitro: arbitroNombre,
+        set_actual: resumen.setActual,
+        puntos_local: resumen.puntosLocal,
+        puntos_visitante: resumen.puntosVisitante,
+        formato_sets: (m.formato_sets === 3 || comp?.formatoSets === 3) ? 3 : 5,
+        sets: setsM,
+        color_local: colores.colorLocal,
+        color_visitante: colores.colorVisitante,
+        saque_lado: saqueLado,
+      };
+    };
+
     return {
       data: {
-        enVivo: (d.enVivo ?? []) as Record<string, unknown>[],
-        proximosHoy: (d.proximosHoy ?? []) as Record<string, unknown>[],
-        ultimosResultados: (d.ultimosResultados ?? []) as Record<string, unknown>[],
+        enVivo: enVivoRows.map((m) => mapearPartido(m, true)),
+        proximosHoy: proximosHoyRows.map((m) => mapearPartido(m, false)),
+        ultimosResultados: ultimosTop.map((m) => mapearPartido(m, false)),
       },
     };
   } catch (e) {

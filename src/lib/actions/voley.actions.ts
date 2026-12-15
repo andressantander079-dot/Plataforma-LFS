@@ -99,16 +99,103 @@ export async function guardarEstadoPlanillaVoley(params: {
 
   const admin = createLfsAdminClient();
 
+  let mergedSheetData: Record<string, unknown> = params.sheetData;
+  let currentLiveStatus: string | null = null;
+  let currentEnVivoDesde: string | null = null;
+
+  const { data: existingMatch, error: errReadExisting } = await admin
+    .from("matches")
+    .select("sheet_data, live_status, en_vivo_desde")
+    .eq("id", params.matchId)
+    .maybeSingle();
+
+  if (errReadExisting) {
+    const { data: fallbackExisting } = await admin
+      .from("matches")
+      .select("live_status, en_vivo_desde")
+      .eq("id", params.matchId)
+      .maybeSingle();
+    currentLiveStatus = (fallbackExisting?.live_status as string | null) ?? null;
+    currentEnVivoDesde = (fallbackExisting?.en_vivo_desde as string | null) ?? null;
+  } else if (existingMatch) {
+    currentLiveStatus = (existingMatch.live_status as string | null) ?? null;
+    currentEnVivoDesde = (existingMatch.en_vivo_desde as string | null) ?? null;
+    if (
+      existingMatch.sheet_data &&
+      typeof existingMatch.sheet_data === "object" &&
+      !Array.isArray(existingMatch.sheet_data)
+    ) {
+      mergedSheetData = {
+        ...(existingMatch.sheet_data as Record<string, unknown>),
+        ...params.sheetData,
+      };
+    }
+  }
+
+  const hayPuntosEnSets = params.sets.some((s) => s.home > 0 || s.away > 0);
+  const ahoraIso = new Date().toISOString();
+
+  // Mapear statusPartido respetando CHECK de DB:
+  // matches.status IN ('programado', 'suspendido', 'jugado', 'wo')
+  // matches.live_status IN ('sin_iniciar', 'pre_partido', 'primer_tiempo', 'entretiempo', 'segundo_tiempo', 'finalizado')
+  let nextStatusDb: "programado" | "suspendido" | "jugado" | "wo" | undefined;
+  let nextLiveStatus: "primer_tiempo" | "finalizado" | undefined;
+  let nextEnVivoDesde: string | undefined;
+
+  if (params.statusPartido === "en_curso") {
+    nextLiveStatus = "primer_tiempo";
+    if (!currentEnVivoDesde) nextEnVivoDesde = ahoraIso;
+  } else if (params.statusPartido === "jugado" || params.statusPartido === "finalizado") {
+    nextStatusDb = "jugado";
+    nextLiveStatus = "finalizado";
+  } else if (params.statusPartido === "wo" || params.statusPartido === "suspendido") {
+    nextStatusDb = params.statusPartido;
+    nextLiveStatus = "finalizado";
+  } else if (params.statusPartido === "programado") {
+    nextStatusDb = "programado";
+  } else if (
+    hayPuntosEnSets &&
+    (!currentLiveStatus || currentLiveStatus === "sin_iniciar" || currentLiveStatus === "pre_partido")
+  ) {
+    nextLiveStatus = "primer_tiempo";
+    if (!currentEnVivoDesde) nextEnVivoDesde = ahoraIso;
+  }
+
   const updateMatch: Record<string, unknown> = {
     home_score: homeSetsWon,
     away_score: awaySetsWon,
     formato_sets: params.formatoSets,
     set_actual: Math.min(5, Math.max(1, params.setActual)),
     saque_team_id: params.saqueTeamId,
-    sheet_data: params.sheetData,
+    sheet_data: mergedSheetData,
   };
-  if (params.statusPartido) {
-    updateMatch.status = params.statusPartido;
+  const fallbackUpdate: Record<string, unknown> = {
+    home_score: homeSetsWon,
+    away_score: awaySetsWon,
+  };
+
+  const teamColors = params.sheetData.teamColors as
+    | { home?: unknown; away?: unknown }
+    | undefined;
+  if (Array.isArray(teamColors?.home) && typeof teamColors.home[0] === "string" && /^#[0-9a-fA-F]{6}$/.test(teamColors.home[0])) {
+    updateMatch.color_local = teamColors.home[0];
+    fallbackUpdate.color_local = teamColors.home[0];
+  }
+  if (Array.isArray(teamColors?.away) && typeof teamColors.away[0] === "string" && /^#[0-9a-fA-F]{6}$/.test(teamColors.away[0])) {
+    updateMatch.color_visitante = teamColors.away[0];
+    fallbackUpdate.color_visitante = teamColors.away[0];
+  }
+  if (nextStatusDb) {
+    updateMatch.status = nextStatusDb;
+    fallbackUpdate.status = nextStatusDb;
+  }
+  if (nextLiveStatus) {
+    updateMatch.live_status = nextLiveStatus;
+    fallbackUpdate.live_status = nextLiveStatus;
+  }
+  if (nextEnVivoDesde) {
+    updateMatch.en_vivo_desde = nextEnVivoDesde;
+    fallbackUpdate.en_vivo_desde = nextEnVivoDesde;
   }
 
   const { error: errMatch } = await admin
@@ -117,11 +204,17 @@ export async function guardarEstadoPlanillaVoley(params: {
     .eq("id", params.matchId);
 
   if (errMatch) {
-    // Fallback si aún no ejecutaron el SQL de columnas nuevas: guardar solo marcador
-    await admin
+    // Fallback si aún no ejecutaron el SQL de columnas nuevas de vóley: conservar marcador + estado en vivo válido
+    const { error: errFallback } = await admin
       .from("matches")
-      .update({ home_score: homeSetsWon, away_score: awaySetsWon })
+      .update(fallbackUpdate)
       .eq("id", params.matchId);
+    if (errFallback) {
+      await admin
+        .from("matches")
+        .update({ home_score: homeSetsWon, away_score: awaySetsWon })
+        .eq("id", params.matchId);
+    }
   }
 
   // Sincronizar tabla normalizada match_sets (silencioso si todavía no se creó)
@@ -153,6 +246,9 @@ export async function guardarEstadoPlanillaVoley(params: {
   revalidatePath(`/admin/planillas/${params.matchId}`);
   revalidatePath(`/club/partidos/${params.matchId}`);
   revalidatePath(`/en-vivo/${params.matchId}`);
+  revalidatePath("/en-vivo");
+  revalidatePath("/");
+  revalidatePath("/fixture");
 
   return { ok: true };
 }
@@ -192,6 +288,10 @@ export async function registrarPuntoVoleyAction(input: {
     return { ok: false, error: "Evento guardado localmente (ejecutá supabase_fvf_voleibol.sql para persistencia SQL completa)." };
   }
 
+  revalidatePath(`/en-vivo/${input.matchId}`);
+  revalidatePath("/en-vivo");
+  revalidatePath("/");
+
   return { ok: true, eventId: data?.id as string };
 }
 
@@ -201,6 +301,9 @@ export async function eliminarEventoVoleyAction(matchId: string, eventId: string
 
   const admin = createLfsAdminClient();
   await admin.from("match_events").delete().eq("id", eventId).eq("match_id", matchId);
+  revalidatePath(`/en-vivo/${matchId}`);
+  revalidatePath("/en-vivo");
+  revalidatePath("/");
   return { ok: true };
 }
 
@@ -528,4 +631,517 @@ export async function obtenerEstadisticasPartidoVoley(
     miLado,
     esAdmin: rol === "admin",
   };
+}
+
+// ============================================================================
+// CUERPO ARBITRAL, DORSALES Y CAPITANES — PLANILLA DE VOLEIBOL EN VIVO
+// ============================================================================
+
+export interface ArbitroDisponibleVoley {
+  id: string;
+  nombre: string;
+  rol: string;
+}
+
+export interface ConfirmarCuerpoArbitralVoleyInput {
+  matchId: string;
+  arbitroPrincipalId?: string | null;
+  arbitroPrincipalNombre: string;
+  segundoArbitroNombre?: string;
+  planilleroNombre?: string;
+}
+
+export interface ActualizarJugadorPlanillaVoleyInput {
+  matchId: string;
+  teamId: string;
+  playerId: string;
+  numeroCamiseta?: number;
+  marcarComoCapitan?: boolean;
+}
+
+export interface EstadoInicialPlanillaVoleyData {
+  staffConfirmado?: boolean;
+  staffArbitral?: {
+    arbitroPrincipalId?: string | null;
+    arbitroPrincipalNombre?: string;
+    segundoArbitroNombre?: string;
+    planilleroNombre?: string;
+  };
+  teamColors?: {
+    home?: [string, string];
+    away?: [string, string];
+  };
+}
+
+function esParColoresHex(v: unknown): v is [string, string] {
+  return (
+    Array.isArray(v) &&
+    v.length >= 2 &&
+    typeof v[0] === "string" &&
+    typeof v[1] === "string" &&
+    v[0].trim().length > 0 &&
+    v[1].trim().length > 0
+  );
+}
+
+/**
+ * Lee `matches.sheet_data` (y fallback en `match_sheets.cuerpo_tecnico`) de forma segura
+ * para hidratar `staffConfirmado`, `staffArbitral`, `teamColors` y `formatoSets` al recargar
+ * `/arbitro/planillas/[matchId]`.
+ */
+export async function obtenerEstadoInicialPlanillaVoleyAction(matchId: string): Promise<
+  | { ok: true; estadoInicial: EstadoInicialPlanillaVoleyData; formatoSets?: FormatoSets }
+  | { ok: false; error: string }
+> {
+  try {
+    const perm = await verificarPermisoEscrituraPartido(matchId);
+    if (!perm.ok) return { ok: false, error: perm.error };
+
+    const admin = createLfsAdminClient();
+
+    let sheetData: Record<string, unknown> = {};
+    let formatoSets: FormatoSets | undefined;
+
+    const { data: matchRow, error: errMatch } = await admin
+      .from("matches")
+      .select("sheet_data, formato_sets")
+      .eq("id", matchId)
+      .maybeSingle();
+
+    if (!errMatch && matchRow) {
+      if (
+        matchRow.sheet_data &&
+        typeof matchRow.sheet_data === "object" &&
+        !Array.isArray(matchRow.sheet_data)
+      ) {
+        sheetData = matchRow.sheet_data as Record<string, unknown>;
+      }
+      if (matchRow.formato_sets === 3 || matchRow.formato_sets === 5) {
+        formatoSets = matchRow.formato_sets;
+      }
+    }
+
+    if (!formatoSets && (sheetData.formatoSets === 3 || sheetData.formatoSets === 5)) {
+      formatoSets = sheetData.formatoSets;
+    }
+
+    const { data: sheet } = await admin
+      .from("match_sheets")
+      .select("staff_confirmado, cuerpo_tecnico")
+      .eq("match_id", matchId)
+      .maybeSingle();
+
+    const ct =
+      sheet?.cuerpo_tecnico &&
+      typeof sheet.cuerpo_tecnico === "object" &&
+      !Array.isArray(sheet.cuerpo_tecnico)
+        ? (sheet.cuerpo_tecnico as Record<string, unknown>)
+        : {};
+
+    const rawStaff =
+      sheetData.staffArbitral &&
+      typeof sheetData.staffArbitral === "object" &&
+      !Array.isArray(sheetData.staffArbitral)
+        ? (sheetData.staffArbitral as Record<string, unknown>)
+        : {};
+
+    const arbitroPrincipalId =
+      typeof rawStaff.arbitroPrincipalId === "string"
+        ? rawStaff.arbitroPrincipalId
+        : rawStaff.arbitroPrincipalId === null
+          ? null
+          : undefined;
+    const arbitroPrincipalNombre =
+      typeof rawStaff.arbitroPrincipalNombre === "string"
+        ? rawStaff.arbitroPrincipalNombre
+        : typeof ct.arbitro_principal_nombre === "string"
+          ? ct.arbitro_principal_nombre
+          : undefined;
+    const segundoArbitroNombre =
+      typeof rawStaff.segundoArbitroNombre === "string"
+        ? rawStaff.segundoArbitroNombre
+        : typeof ct.segundo_arbitro === "string"
+          ? ct.segundo_arbitro
+          : undefined;
+    const planilleroNombre =
+      typeof rawStaff.planilleroNombre === "string"
+        ? rawStaff.planilleroNombre
+        : typeof ct.planillero_nombre === "string"
+          ? ct.planillero_nombre
+          : undefined;
+
+    const tieneStaffArbitral =
+      arbitroPrincipalId !== undefined ||
+      arbitroPrincipalNombre !== undefined ||
+      segundoArbitroNombre !== undefined ||
+      planilleroNombre !== undefined;
+
+    const rawColors =
+      sheetData.teamColors &&
+      typeof sheetData.teamColors === "object" &&
+      !Array.isArray(sheetData.teamColors)
+        ? (sheetData.teamColors as Record<string, unknown>)
+        : {};
+
+    const homeColors = esParColoresHex(rawColors.home)
+      ? ([rawColors.home[0], rawColors.home[1]] as [string, string])
+      : undefined;
+    const awayColors = esParColoresHex(rawColors.away)
+      ? ([rawColors.away[0], rawColors.away[1]] as [string, string])
+      : undefined;
+
+    const estadoInicial: EstadoInicialPlanillaVoleyData = {
+      staffConfirmado: Boolean(sheetData.staffConfirmado || sheet?.staff_confirmado),
+      ...(tieneStaffArbitral
+        ? {
+            staffArbitral: {
+              arbitroPrincipalId,
+              arbitroPrincipalNombre,
+              segundoArbitroNombre,
+              planilleroNombre,
+            },
+          }
+        : {}),
+      ...(homeColors || awayColors
+        ? {
+            teamColors: {
+              ...(homeColors ? { home: homeColors } : {}),
+              ...(awayColors ? { away: awayColors } : {}),
+            },
+          }
+        : {}),
+    };
+
+    return { ok: true, estadoInicial, formatoSets };
+  } catch (e) {
+    return {
+      ok: false,
+      error: e instanceof Error ? e.message : "Error inesperado al leer el estado inicial.",
+    };
+  }
+}
+
+function limpiarTextoArbitral(valor: unknown, maxLen = 100): string {
+  return String(valor ?? "").trim().slice(0, maxLen);
+}
+
+/**
+ * Lista los perfiles habilitados del Colegio de Árbitros (roles arbitro / arbitro_asistente
+ * cuyo estado en referee_profiles no sea 'suspendido'), ordenados alfabéticamente.
+ */
+export async function listarArbitrosDisponiblesAction(): Promise<
+  | { ok: true; arbitros: ArbitroDisponibleVoley[] }
+  | { ok: false; error: string; arbitros: ArbitroDisponibleVoley[] }
+> {
+  try {
+    const supabase = await createLfsServerClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) {
+      return { ok: false, error: "Sesión expirada. Iniciá sesión nuevamente.", arbitros: [] };
+    }
+
+    const { data: callerProfile } = await supabase
+      .from("profiles")
+      .select("role")
+      .eq("id", user.id)
+      .single();
+
+    if (
+      callerProfile?.role !== "admin" &&
+      callerProfile?.role !== "arbitro" &&
+      callerProfile?.role !== "arbitro_asistente"
+    ) {
+      return { ok: false, error: "Sin permisos para consultar el padrón arbitral.", arbitros: [] };
+    }
+
+    const admin = createLfsAdminClient();
+
+    const [{ data: perfiles, error: errPerfiles }, { data: refProfiles }] = await Promise.all([
+      admin
+        .from("profiles")
+        .select("id, full_name, role")
+        .in("role", ["arbitro", "arbitro_asistente"]),
+      admin.from("referee_profiles").select("user_id, estado"),
+    ]);
+
+    if (errPerfiles) {
+      return { ok: false, error: "No se pudo consultar el padrón de árbitros.", arbitros: [] };
+    }
+
+    const estadoPorUsuario = new Map<string, string>(
+      ((refProfiles ?? []) as Array<{ user_id: string; estado: string | null }>).map((r) => [
+        r.user_id,
+        r.estado ?? "activo",
+      ])
+    );
+
+    const arbitros: ArbitroDisponibleVoley[] = (
+      (perfiles ?? []) as Array<{ id: string; full_name: string | null; role: string }>
+    )
+      .filter((p) => estadoPorUsuario.get(p.id) !== "suspendido")
+      .map((p) => ({
+        id: p.id,
+        nombre: (p.full_name ?? "").trim() || "Árbitro",
+        rol: p.role,
+      }))
+      .sort((a, b) => a.nombre.localeCompare(b.nombre, "es", { sensitivity: "base" }));
+
+    return { ok: true, arbitros };
+  } catch (e) {
+    return {
+      ok: false,
+      error: e instanceof Error ? e.message : "Error inesperado al listar árbitros.",
+      arbitros: [],
+    };
+  }
+}
+
+/**
+ * Confirma o actualiza el cuerpo arbitral del partido de voleibol:
+ * - Actualiza `matches.referee_id` (si viene `arbitroPrincipalId`)
+ * - Fusiona `matches.sheet_data` con `{ staffConfirmado: true, staffArbitral }`
+ * - Actualiza `match_sheets` (`staff_confirmado: true`, `cuerpo_tecnico` preservando `dt_local`/`dt_visitante`)
+ */
+export async function confirmarCuerpoArbitralVoleyAction(
+  input: ConfirmarCuerpoArbitralVoleyInput
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const perm = await verificarPermisoEscrituraPartido(input.matchId);
+    if (!perm.ok) return { ok: false, error: perm.error };
+
+    const arbitroPrincipalNombre = limpiarTextoArbitral(input.arbitroPrincipalNombre, 100);
+    if (!arbitroPrincipalNombre) {
+      return { ok: false, error: "Ingresá o seleccioná el 1er Árbitro (Principal)." };
+    }
+
+    const arbitroPrincipalId = input.arbitroPrincipalId
+      ? limpiarTextoArbitral(input.arbitroPrincipalId, 64) || null
+      : null;
+    const segundoArbitroNombre = limpiarTextoArbitral(input.segundoArbitroNombre, 100);
+    const planilleroNombre = limpiarTextoArbitral(input.planilleroNombre, 100);
+
+    const admin = createLfsAdminClient();
+
+    // Leer estado actual de matches (tolerando entornos donde sheet_data aún no exista)
+    let prevSheetData: Record<string, unknown> = {};
+    const { data: matchRow, error: errMatchRead } = await admin
+      .from("matches")
+      .select("id, referee_id, sheet_data")
+      .eq("id", input.matchId)
+      .single();
+
+    if (errMatchRead) {
+      const { data: fallbackMatch, error: errFallback } = await admin
+        .from("matches")
+        .select("id, referee_id")
+        .eq("id", input.matchId)
+        .single();
+      if (errFallback || !fallbackMatch) {
+        return { ok: false, error: "No se encontró el partido solicitado." };
+      }
+    } else if (
+      matchRow?.sheet_data &&
+      typeof matchRow.sheet_data === "object" &&
+      !Array.isArray(matchRow.sheet_data)
+    ) {
+      prevSheetData = matchRow.sheet_data as Record<string, unknown>;
+    }
+
+    const staffArbitral = {
+      arbitroPrincipalId,
+      arbitroPrincipalNombre,
+      segundoArbitroNombre,
+      planilleroNombre,
+    };
+
+    const nextSheetData: Record<string, unknown> = {
+      ...prevSheetData,
+      staffConfirmado: true,
+      staffArbitral,
+    };
+
+    const updateMatch: Record<string, unknown> = {
+      sheet_data: nextSheetData,
+    };
+    if (arbitroPrincipalId) {
+      updateMatch.referee_id = arbitroPrincipalId;
+    }
+
+    const { error: errUpdateMatch } = await admin
+      .from("matches")
+      .update(updateMatch)
+      .eq("id", input.matchId);
+
+    if (errUpdateMatch && arbitroPrincipalId) {
+      // Fallback si la columna sheet_data todavía no existe en el entorno
+      const { error: errRefOnly } = await admin
+        .from("matches")
+        .update({ referee_id: arbitroPrincipalId })
+        .eq("id", input.matchId);
+      if (errRefOnly) {
+        return { ok: false, error: "No se pudo actualizar el árbitro principal del partido." };
+      }
+    }
+
+    // Actualizar (o crear) match_sheets preservando dt_local / ayudante_local / dt_visitante / ayudante_visitante
+    const { data: sheet } = await admin
+      .from("match_sheets")
+      .select("id, cuerpo_tecnico")
+      .eq("match_id", input.matchId)
+      .maybeSingle();
+
+    const prevCt =
+      sheet?.cuerpo_tecnico &&
+      typeof sheet.cuerpo_tecnico === "object" &&
+      !Array.isArray(sheet.cuerpo_tecnico)
+        ? (sheet.cuerpo_tecnico as Record<string, unknown>)
+        : {};
+
+    const nextCt: Record<string, unknown> = {
+      ...prevCt,
+      arbitro_principal_nombre: arbitroPrincipalNombre,
+    };
+    if (input.planilleroNombre !== undefined) {
+      nextCt.planillero_nombre = planilleroNombre;
+    }
+    if (input.segundoArbitroNombre !== undefined) {
+      nextCt.segundo_arbitro = segundoArbitroNombre;
+    }
+
+    if (sheet?.id) {
+      const { error: errSheet } = await admin
+        .from("match_sheets")
+        .update({
+          staff_confirmado: true,
+          cuerpo_tecnico: nextCt,
+        })
+        .eq("id", sheet.id);
+      if (errSheet) {
+        return { ok: false, error: "No se pudo guardar la confirmación arbitral en la planilla." };
+      }
+    } else {
+      const { error: errInsertSheet } = await admin.from("match_sheets").insert({
+        match_id: input.matchId,
+        staff_confirmado: true,
+        cuerpo_tecnico: nextCt,
+      });
+      if (errInsertSheet) {
+        return { ok: false, error: "No se pudo crear la planilla para guardar el cuerpo arbitral." };
+      }
+    }
+
+    revalidatePath(`/arbitro/planillas/${input.matchId}`);
+    revalidatePath(`/admin/planillas/${input.matchId}`);
+    revalidatePath(`/en-vivo/${input.matchId}`);
+
+    return { ok: true };
+  } catch (e) {
+    return {
+      ok: false,
+      error: e instanceof Error ? e.message : "Error inesperado al confirmar el cuerpo arbitral.",
+    };
+  }
+}
+
+/**
+ * Actualiza el dorsal (1..99) y/o marca como capitán al jugador en la planilla de voleibol
+ * sin borrar ninguna fila de convocatoria.
+ */
+export async function actualizarJugadorPlanillaVoleyAction(
+  input: ActualizarJugadorPlanillaVoleyInput
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const perm = await verificarPermisoEscrituraPartido(input.matchId);
+    if (!perm.ok) return { ok: false, error: perm.error };
+
+    if (input.numeroCamiseta !== undefined) {
+      if (
+        typeof input.numeroCamiseta !== "number" ||
+        !Number.isInteger(input.numeroCamiseta) ||
+        input.numeroCamiseta < 1 ||
+        input.numeroCamiseta > 99
+      ) {
+        return { ok: false, error: "El número de camiseta debe ser un entero entre 1 y 99." };
+      }
+    }
+
+    const admin = createLfsAdminClient();
+
+    const [{ data: match, error: errMatch }, { data: sheet }] = await Promise.all([
+      admin
+        .from("matches")
+        .select("id, home_team_id, away_team_id")
+        .eq("id", input.matchId)
+        .single(),
+      admin
+        .from("match_sheets")
+        .select("id")
+        .eq("match_id", input.matchId)
+        .maybeSingle(),
+    ]);
+
+    if (errMatch || !match) {
+      return { ok: false, error: "No se encontró el partido solicitado." };
+    }
+
+    if (input.teamId !== match.home_team_id && input.teamId !== match.away_team_id) {
+      return { ok: false, error: "El equipo indicado no corresponde a este partido." };
+    }
+
+    let sheetId = sheet?.id ?? null;
+
+    if (!sheetId && input.marcarComoCapitan === true) {
+      const { data: nuevaSheet, error: errNewSheet } = await admin
+        .from("match_sheets")
+        .insert({ match_id: input.matchId })
+        .select("id")
+        .single();
+      if (errNewSheet || !nuevaSheet) {
+        return { ok: false, error: "No se pudo inicializar la planilla del partido." };
+      }
+      sheetId = nuevaSheet.id;
+    }
+
+    if (input.numeroCamiseta !== undefined) {
+      if (!sheetId) {
+        return { ok: false, error: "No existe una planilla cargada para actualizar el dorsal." };
+      }
+      const { error: errNum } = await admin
+        .from("match_sheet_players")
+        .update({ numero_camiseta: input.numeroCamiseta })
+        .eq("sheet_id", sheetId)
+        .eq("player_id", input.playerId);
+
+      if (errNum) {
+        return { ok: false, error: "No se pudo actualizar el número de camiseta." };
+      }
+    }
+
+    if (input.marcarComoCapitan === true && sheetId) {
+      const campoCapitan =
+        input.teamId === match.home_team_id ? "capitan_local_id" : "capitan_visitante_id";
+
+      const { error: errCap } = await admin
+        .from("match_sheets")
+        .update({ [campoCapitan]: input.playerId })
+        .eq("id", sheetId);
+
+      if (errCap) {
+        return { ok: false, error: "No se pudo designar el capitán del equipo." };
+      }
+    }
+
+    revalidatePath(`/arbitro/planillas/${input.matchId}`);
+    revalidatePath(`/admin/planillas/${input.matchId}`);
+    revalidatePath(`/en-vivo/${input.matchId}`);
+
+    return { ok: true };
+  } catch (e) {
+    return {
+      ok: false,
+      error: e instanceof Error ? e.message : "Error inesperado al actualizar el jugador.",
+    };
+  }
 }

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Calendar, MapPin, Trophy } from "lucide-react";
 import { createLfsServerClient } from "@/lib/infrastructure/supabase/server";
 import { LlavesPlayoff } from "@/components/competencias/LlavesPlayoff";
+import { BotonVerResultadoPublico } from "@/components/resultados/BotonVerResultadoPublico";
 import type { Etapa } from "@/lib/core/competencias/playoff";
 
 /**
@@ -198,6 +199,11 @@ export default async function FixturePublico({
                     <MapPin className="w-3 h-3" /> {p.venueNombre ?? "A definir"}
                   </span>
                 </p>
+                {p.home_score !== null && p.away_score !== null && (
+                  <div className="flex justify-center pt-1.5">
+                    <BotonVerResultadoPublico matchId={p.id} />
+                  </div>
+                )}
               </li>
             ))}
           </ul>

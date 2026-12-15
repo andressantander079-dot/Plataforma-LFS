@@ -142,9 +142,8 @@ export function BandejaInscripciones({ data }: { data: BandejaInscripcionesData 
             key={k.id}
             type="button"
             onClick={() => setTab(k.id)}
-            className={`text-left p-4 rounded-2xl border transition shadow-sm flex flex-col justify-between ${
-              k.color
-            } ${tab === k.id ? `${k.activoColor} shadow-md` : "hover:shadow"}`}
+            className={`text-left p-4 rounded-2xl border transition shadow-sm flex flex-col justify-between ${k.color
+              } ${tab === k.id ? `${k.activoColor} shadow-md` : "hover:shadow"}`}
           >
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold">{k.label}</span>
@@ -190,55 +189,50 @@ export function BandejaInscripciones({ data }: { data: BandejaInscripcionesData 
           <button
             type="button"
             onClick={() => setTab("todos")}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap ${
-              tab === "todos"
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap ${tab === "todos"
                 ? "bg-[#1A2A44] text-white"
                 : "text-slate-600 hover:bg-slate-100"
-            }`}
+              }`}
           >
             Todos ({data.kpis.total})
           </button>
           <button
             type="button"
             onClick={() => setTab("pendiente")}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap ${
-              tab === "pendiente"
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap ${tab === "pendiente"
                 ? "bg-amber-500 text-white"
                 : "text-slate-600 hover:bg-slate-100"
-            }`}
+              }`}
           >
             Pendientes ({data.kpis.pendientes})
           </button>
           <button
             type="button"
             onClick={() => setTab("en_deuda")}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap ${
-              tab === "en_deuda"
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap ${tab === "en_deuda"
                 ? "bg-orange-500 text-white"
                 : "text-slate-600 hover:bg-slate-100"
-            }`}
+              }`}
           >
             En deuda ({data.kpis.enDeuda})
           </button>
           <button
             type="button"
             onClick={() => setTab("activo")}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap ${
-              tab === "activo"
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap ${tab === "activo"
                 ? "bg-green-600 text-white"
                 : "text-slate-600 hover:bg-slate-100"
-            }`}
+              }`}
           >
             Aprobados ({data.kpis.activos})
           </button>
           <button
             type="button"
             onClick={() => setTab("denegado")}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap ${
-              tab === "denegado"
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap ${tab === "denegado"
                 ? "bg-red-600 text-white"
                 : "text-slate-600 hover:bg-slate-100"
-            }`}
+              }`}
           >
             Denegados ({data.kpis.denegados})
           </button>
@@ -299,7 +293,7 @@ export function BandejaInscripciones({ data }: { data: BandejaInscripcionesData 
                         </span>
                         {item.status === "pendiente" && (
                           <span className="text-[10px] font-black px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 border border-amber-200">
-                            PENDIENTE LFS
+                            PENDIENTE FVF
                           </span>
                         )}
                         {item.status === "en_deuda" && (
@@ -335,11 +329,10 @@ export function BandejaInscripciones({ data }: { data: BandejaInscripcionesData 
                   {/* Estado resumen de documentación */}
                   <div className="text-right">
                     <span
-                      className={`text-xs font-bold px-2.5 py-1 rounded-xl inline-flex items-center gap-1 ${
-                        item.documentosCargados >= 4
+                      className={`text-xs font-bold px-2.5 py-1 rounded-xl inline-flex items-center gap-1 ${item.documentosCargados >= 4
                           ? "bg-green-50 text-green-800 border border-green-200"
                           : "bg-amber-50 text-amber-800 border border-amber-200"
-                      }`}
+                        }`}
                     >
                       <FileText className="w-3.5 h-3.5" />
                       {item.documentosCargados}/4 documentos
@@ -360,11 +353,10 @@ export function BandejaInscripciones({ data }: { data: BandejaInscripcionesData 
                       return (
                         <div
                           key={doc.clave}
-                          className={`p-2.5 rounded-xl border flex flex-col justify-between gap-1.5 ${
-                            ruta
+                          className={`p-2.5 rounded-xl border flex flex-col justify-between gap-1.5 ${ruta
                               ? "bg-white border-green-200 text-green-950"
                               : "bg-white/60 border-amber-200 text-amber-900"
-                          }`}
+                            }`}
                         >
                           <div className="flex items-start justify-between gap-1">
                             <span className="text-[11px] font-bold leading-tight">
@@ -440,11 +432,10 @@ export function BandejaInscripciones({ data }: { data: BandejaInscripcionesData 
                       type="button"
                       disabled={esProcesando || item.status === "activo"}
                       onClick={() => handleCambiarEstado(item, "activo")}
-                      className={`px-3 py-1.5 rounded-xl font-bold text-xs flex items-center gap-1.5 transition ${
-                        item.status === "activo"
+                      className={`px-3 py-1.5 rounded-xl font-bold text-xs flex items-center gap-1.5 transition ${item.status === "activo"
                           ? "bg-green-100 text-green-800 border border-green-300 opacity-60 cursor-default"
                           : "bg-green-600 hover:bg-green-700 text-white shadow-sm hover:shadow"
-                      }`}
+                        }`}
                       title="Aprobar jugador para que pueda jugar en planillas"
                     >
                       <CheckCircle className="w-3.5 h-3.5" />
@@ -456,11 +447,10 @@ export function BandejaInscripciones({ data }: { data: BandejaInscripcionesData 
                       type="button"
                       disabled={esProcesando || item.status === "en_deuda"}
                       onClick={() => handleCambiarEstado(item, "en_deuda")}
-                      className={`px-3 py-1.5 rounded-xl font-bold text-xs flex items-center gap-1.5 transition ${
-                        item.status === "en_deuda"
+                      className={`px-3 py-1.5 rounded-xl font-bold text-xs flex items-center gap-1.5 transition ${item.status === "en_deuda"
                           ? "bg-orange-100 text-orange-900 border border-orange-300 opacity-60 cursor-default"
                           : "bg-orange-500 hover:bg-orange-600 text-white shadow-sm hover:shadow"
-                      }`}
+                        }`}
                       title="Habilitar temporalmente con deuda hasta el cierre del período"
                     >
                       <AlertTriangle className="w-3.5 h-3.5" />
@@ -472,11 +462,10 @@ export function BandejaInscripciones({ data }: { data: BandejaInscripcionesData 
                       type="button"
                       disabled={esProcesando || item.status === "denegado"}
                       onClick={() => handleCambiarEstado(item, "denegado")}
-                      className={`px-3 py-1.5 rounded-xl font-bold text-xs flex items-center gap-1.5 transition ${
-                        item.status === "denegado"
+                      className={`px-3 py-1.5 rounded-xl font-bold text-xs flex items-center gap-1.5 transition ${item.status === "denegado"
                           ? "bg-red-100 text-red-800 border border-red-300 opacity-60 cursor-default"
                           : "bg-red-600 hover:bg-red-700 text-white shadow-sm hover:shadow"
-                      }`}
+                        }`}
                       title="Denegar inscripción del jugador (no podrá jugar)"
                     >
                       <XCircle className="w-3.5 h-3.5" />

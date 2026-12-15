@@ -3,12 +3,13 @@
 import { useState, useTransition } from "react";
 import { Plus, Trash2, Users, Loader2, AlertCircle } from "lucide-react";
 import { agregarEquipo, quitarEquipo } from "@/lib/actions/competencias.actions";
+import { TooltipFvf } from "@/components/ui/TooltipFvf";
 
 /**
- * GESTIÓN DE EQUIPOS DEL TORNEO (admin)
+ * GESTIÓN DE EQUIPOS DEL TORNEO FVF (admin)
  * Los clubes habilitados entran automáticamente al crear el torneo.
  * Acá la federación puede agregar equipos extra de un club ("Club B")
- * o quitar equipos que todavía no jugaron.
+ * o quitar equipos que todavía no jugaron partidos confirmados.
  */
 
 export interface EquipoInscripto {
@@ -64,15 +65,21 @@ export function GestionEquiposTorneo({
           >
             <Users className="w-3.5 h-3.5 text-[#F97316]" />
             {e.nombre}
-            <button
-              type="button"
-              disabled={pendiente}
-              onClick={() => quitar(e.teamId, e.nombre)}
-              className="text-slate-400 hover:text-red-500 transition disabled:opacity-40"
-              aria-label={`Quitar a ${e.nombre}`}
+            <TooltipFvf
+              texto={`Quitar a ${e.nombre}`}
+              detalle="Solo se permite si no tiene partidos confirmados en este torneo."
+              posicion="top"
             >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
+              <button
+                type="button"
+                disabled={pendiente}
+                onClick={() => quitar(e.teamId, e.nombre)}
+                className="text-slate-400 hover:text-red-500 transition disabled:opacity-40"
+                aria-label={`Quitar a ${e.nombre}`}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </TooltipFvf>
           </span>
         ))}
         {equipos.length === 0 && (
@@ -93,15 +100,21 @@ export function GestionEquiposTorneo({
             </option>
           ))}
         </select>
-        <button
-          type="button"
-          onClick={agregar}
-          disabled={pendiente || !clubSeleccionado}
-          className="px-3 py-2 rounded-xl bg-[#1A2A44] text-white text-xs font-bold hover:bg-[#1A2A44]/90 transition disabled:opacity-40 flex items-center gap-1.5"
+        <TooltipFvf
+          texto="Inscribir equipo del club"
+          detalle="Si el club ya participa en el torneo, se agrega como Club B, Club C, etc."
+          posicion="top"
         >
-          {pendiente ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
-          Agregar
-        </button>
+          <button
+            type="button"
+            onClick={agregar}
+            disabled={pendiente || !clubSeleccionado}
+            className="px-3 py-2 rounded-xl bg-[#1A2A44] text-white text-xs font-bold hover:bg-[#1A2A44]/90 transition disabled:opacity-40 flex items-center gap-1.5"
+          >
+            {pendiente ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
+            Agregar
+          </button>
+        </TooltipFvf>
       </div>
 
       <p className="text-[10px] text-slate-400">

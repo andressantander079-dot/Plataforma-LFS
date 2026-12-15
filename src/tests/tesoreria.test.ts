@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   estadoCargo,
   estaVencido,
+  formatearInputPesosAr,
   formatoPesos,
+  montoEnLecturaRapida,
+  parsearPesosAr,
   redondear,
   totalConRecargo,
 } from "../lib/core/tesoreria/money";
@@ -81,15 +84,51 @@ describe("Tesorería — estado de cargo", () => {
   });
 });
 
+describe("Tesorería — moneda argentina (ARS) sin errores de miles", () => {
+  it("parsea correctamente 1.500.000 / 150.000 / 15.000 / 1.500 y centavos", () => {
+    expect(parsearPesosAr("1.500.000")).toBe(1500000);
+    expect(parsearPesosAr("$ 1.500.000")).toBe(1500000);
+    expect(parsearPesosAr("150.000")).toBe(150000);
+    expect(parsearPesosAr("$150.000")).toBe(150000);
+    expect(parsearPesosAr("15.000")).toBe(15000);
+    expect(parsearPesosAr("1.500")).toBe(1500);
+    expect(parsearPesosAr("1.500,50")).toBe(1500.5);
+    expect(parsearPesosAr("150000")).toBe(150000);
+    expect(parsearPesosAr("1500.5")).toBe(1500.5);
+    expect(parsearPesosAr("")).toBe(0);
+  });
+
+  it("formatea pesos argentinos sin ,00 innecesarios y con coma cuando hay centavos", () => {
+    expect(formatoPesos(1500000)).toContain("1.500.000");
+    expect(formatoPesos(1500000)).not.toContain(",00");
+    expect(formatoPesos(150000)).toContain("150.000");
+    expect(formatoPesos(15000)).toContain("15.000");
+    expect(formatoPesos(1500)).toContain("1.500");
+    expect(formatoPesos(45000)).toContain("45.000");
+    expect(formatoPesos(1000.5)).toContain("1.000,50");
+  });
+
+  it("formatea en vivo al escribir en el input argentino", () => {
+    expect(formatearInputPesosAr("1500000")).toEqual({ display: "1.500.000", numero: 1500000 });
+    expect(formatearInputPesosAr("150000")).toEqual({ display: "150.000", numero: 150000 });
+    expect(formatearInputPesosAr("15000")).toEqual({ display: "15.000", numero: 15000 });
+    expect(formatearInputPesosAr("1500")).toEqual({ display: "1.500", numero: 1500 });
+    expect(formatearInputPesosAr("1500,50")).toEqual({ display: "1.500,50", numero: 1500.5 });
+  });
+
+  it("genera lectura rápida anti-errores de ceros", () => {
+    expect(montoEnLecturaRapida(1500000)).toBe("1 millón 500 mil pesos");
+    expect(montoEnLecturaRapida(150000)).toBe("150 mil pesos");
+    expect(montoEnLecturaRapida(15000)).toBe("15 mil pesos");
+    expect(montoEnLecturaRapida(1500)).toBe("1 mil 500 pesos");
+    expect(montoEnLecturaRapida(1500.5)).toBe("1 mil 500 pesos con 50 ctvs.");
+  });
+});
+
 describe("Tesorería — utilidades", () => {
   it("redondea a 2 decimales", () => {
     expect(redondear(10000 * 1.1)).toBe(11000);
     expect(redondear(0.1 + 0.2)).toBe(0.3);
-  });
-
-  it("formatea pesos argentinos", () => {
-    expect(formatoPesos(45000)).toContain("45.000");
-    expect(formatoPesos(1000.5)).toContain("1.000,50");
   });
 
   it("estaVencido respeta el día completo del vencimiento", () => {

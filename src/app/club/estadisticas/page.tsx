@@ -10,13 +10,21 @@ import {
   Calendar,
   CircleCheck,
   FileWarning,
+  Medal,
   ShieldAlert,
   Trophy,
   Users,
   Wallet,
 } from "lucide-react";
 import { createLfsServerClient } from "@/lib/infrastructure/supabase/server";
-import { contarDocumentosRequeridos, DOCUMENTOS_INSCRIPCION } from "@/lib/core/rules/jugadoresRules";
+import {
+  contarDocumentosRequeridos,
+  DOCUMENTOS_INSCRIPCION,
+} from "@/lib/core/rules/jugadoresRules";
+import {
+  calcularCocienteFederativo,
+  puntosFederativosPartido,
+} from "@/lib/core/competencias/tabla";
 
 interface MatchRow {
   id: string;
@@ -24,8 +32,17 @@ interface MatchRow {
   away_team_id: string;
   home_score: number | null;
   away_score: number | null;
+  formato_sets?: number | null;
+  sheet_data?: Record<string, unknown> | null;
   status: string;
   result_confirmed: boolean;
+}
+
+interface SetRow {
+  match_id: string;
+  home_points: number;
+  away_points: number;
+  finalizado: boolean;
 }
 
 interface PlayerRow {
@@ -37,16 +54,64 @@ interface PlayerRow {
   } | null;
 }
 
+interface EventoClub {
+  tipo: string;
+  origen_punto?: string | null;
+  player_id: string | null;
+}
+
 const dinero = (n: number) =>
   n.toLocaleString("es-AR", { style: "currency", currency: "ARS", maximumFractionDigits: 0 });
 
+function clasificarOrigenClub(ev: EventoClub) {
+  if (
+    ev.origen_punto === "saque_ace" ||
+    ev.origen_punto === "bloqueo" ||
+    ev.origen_punto === "remate" ||
+    ev.origen_punto === "de_juego"
+  ) {
+    return ev.origen_punto;
+  }
+  switch (ev.tipo) {
+    case "punto_saque":
+      return "saque_ace" as const;
+    case "punto_bloqueo":
+      return "bloqueo" as const;
+    case "punto_remate":
+      return "remate" as const;
+    case "punto_juego":
+      return "de_juego" as const;
+    case "gol":
+      return "legacy" as const;
+    default:
+      return null;
+  }
+}
+
+function extraerSetsSheet(
+  sheetData: Record<string, unknown> | null | undefined
+): Array<{ home: number; away: number }> {
+  if (!sheetData || !Array.isArray(sheetData.sets)) return [];
+  const res: Array<{ home: number; away: number }> = [];
+  for (const s of sheetData.sets) {
+    if (!s || typeof s !== "object") continue;
+    const obj = s as Record<string, unknown>;
+    const home = Number(obj.home ?? obj.home_points ?? 0);
+    const away = Number(obj.away ?? obj.away_points ?? 0);
+    if (home > 0 || away > 0) res.push({ home, away });
+  }
+  return res;
+}
+
 /**
- * ESTADÍSTICAS DEL CLUB (extendido en Paso 17B):
- *  · Deportivo: PJ/PG/PE/PP, goles, efectividad (ya existía).
- *  · Disciplina: amarillas y rojas del club desde match_events reales.
+ * ESTADÍSTICAS DEL CLUB — Voleibol FVF:
+ *  · Deportivo: PJ / PG / PP (sin empates), Sets a Favor/Contra, Cociente de Sets,
+ *    Tantos a Favor/Contra y Efectividad Federativa (sistema 3-2-1-0).
+ *  · Anotadores propios: puntos y desglose de fundamentos (Remates, Bloqueos, Aces).
+ *  · Sanciones FIVB: Advertencias, Castigos, Expulsiones de set y Descalificaciones.
  *  · Finanzas: estado de cuenta resumido desde treasury_charges.
  *  · Panel de alertas: documentación incompleta y deuda vencida.
- * Solo datos PROPIOS del club (spec: sin comparativa con el promedio).
+ * Solo datos PROPIOS del club (jamás expone errores de clubes rivales).
  */
 export default async function ClubEstadisticasPage() {
   const supabase = await createLfsServerClient();
@@ -76,13 +141,10 @@ export default async function ClubEstadisticasPage() {
   const hoy = new Date().toISOString().slice(0, 10);
 
   // 1. Equipos del club
-  const { data: teams } = await supabase
-    .from("teams")
-    .select("id, name")
-    .eq("club_id", clubId);
+  const { data: teams } = await supabase.from("teams").select("id, name").eq("club_id", clubId);
   const teamIds = (teams ?? []).map((t) => t.id);
 
-  // 2. Jugadores y documentación (claves actuales del Paso 10B)
+  // 2. Jugadores y documentación
   const { data: playerRows } = await supabase
     .from("player_categories")
     .select("player_id, players ( first_name, last_name, documents )")
@@ -110,68 +172,187 @@ export default async function ClubEstadisticasPage() {
       .eq("status", "7_COMPLETED"),
   ]);
 
-  // 4. Partidos (rendimiento deportivo)
+  // 4. Partidos (rendimiento deportivo Voleibol FVF — 3-2-1-0, sets y tantos)
   let pj = 0;
   let pg = 0;
-  let pe = 0;
   let pp = 0;
-  let gf = 0;
-  let gc = 0;
+  let sf = 0;
+  let sc = 0;
+  let pf = 0;
+  let pc = 0;
+  let puntosFederativos = 0;
 
   if (teamIds.length > 0) {
-    const { data: matches } = await supabase
+    let filas: MatchRow[] = [];
+    const resMatches = await supabase
       .from("matches")
-      .select("id, home_team_id, away_team_id, home_score, away_score, status, result_confirmed")
+      .select(
+        "id, home_team_id, away_team_id, home_score, away_score, formato_sets, sheet_data, status, result_confirmed"
+      )
       .or(`home_team_id.in.(${teamIds.join(",")}),away_team_id.in.(${teamIds.join(",")})`);
 
-    const filas = (matches ?? []) as MatchRow[];
+    if (resMatches.error) {
+      const fbMatches = await supabase
+        .from("matches")
+        .select("id, home_team_id, away_team_id, home_score, away_score, status, result_confirmed")
+        .or(`home_team_id.in.(${teamIds.join(",")}),away_team_id.in.(${teamIds.join(",")})`);
+      filas = (fbMatches.data ?? []) as MatchRow[];
+    } else {
+      filas = (resMatches.data ?? []) as MatchRow[];
+    }
 
-    for (const m of filas) {
-      if (!m.result_confirmed || m.home_score === null || m.away_score === null) continue;
-      if (m.status !== "jugado" && m.status !== "wo") continue;
+    const jugadosClub = filas.filter(
+      (m) =>
+        m.result_confirmed &&
+        m.home_score !== null &&
+        m.away_score !== null &&
+        (m.status === "jugado" || m.status === "wo" || m.status === "finalizado")
+    );
 
+    const setsPorMatch = new Map<string, SetRow[]>();
+    if (jugadosClub.length > 0) {
+      try {
+        const { data: setRows } = await supabase
+          .from("match_sets")
+          .select("match_id, home_points, away_points, finalizado")
+          .in(
+            "match_id",
+            jugadosClub.map((m) => m.id)
+          );
+        for (const s of (setRows ?? []) as SetRow[]) {
+          const arr = setsPorMatch.get(s.match_id) ?? [];
+          arr.push(s);
+          setsPorMatch.set(s.match_id, arr);
+        }
+      } catch {
+        // Fallback a sheet_data
+      }
+    }
+
+    for (const m of jugadosClub) {
       pj++;
       const soyHome = teamIds.includes(m.home_team_id);
-      const golesFavor = soyHome ? m.home_score : m.away_score;
-      const golesContra = soyHome ? m.away_score : m.home_score;
+      const setsFavor = soyHome ? m.home_score! : m.away_score!;
+      const setsContra = soyHome ? m.away_score! : m.home_score!;
 
-      gf += golesFavor;
-      gc += golesContra;
+      sf += setsFavor;
+      sc += setsContra;
 
-      if (golesFavor > golesContra) {
-        pg++;
-      } else if (golesFavor === golesContra) {
-        pe++;
+      if (setsFavor > setsContra) pg++;
+      else if (setsFavor < setsContra) pp++;
+
+      const formato = m.formato_sets === 3 || m.formato_sets === 5 ? m.formato_sets : undefined;
+      const ptsPartido = puntosFederativosPartido(setsFavor, setsContra, formato);
+      puntosFederativos += ptsPartido.puntosFavor;
+
+      const setsDb = setsPorMatch.get(m.id) ?? [];
+      if (setsDb.length > 0) {
+        for (const s of setsDb) {
+          pf += soyHome ? s.home_points : s.away_points;
+          pc += soyHome ? s.away_points : s.home_points;
+        }
       } else {
-        pp++;
+        for (const s of extraerSetsSheet(m.sheet_data)) {
+          pf += soyHome ? s.home : s.away;
+          pc += soyHome ? s.away : s.home;
+        }
       }
     }
   }
 
-  const efectividad = pj > 0 ? ((pg * 3 + pe) / (pj * 3)) * 100 : 0;
+  const efectividad = pj > 0 ? (puntosFederativos / (pj * 3)) * 100 : 0;
+  const cocienteSets = calcularCocienteFederativo(sf, sc);
+  const cocienteSetsTexto =
+    sc === 0 && sf > 0 ? "MAX" : cocienteSets.toFixed(2).replace(".", ",");
+  const cocienteTantos = calcularCocienteFederativo(pf, pc);
+  const cocienteTantosTexto =
+    pc === 0 && pf > 0 ? "MAX" : cocienteTantos.toFixed(2).replace(".", ",");
 
-  // 5. DISCIPLINA (Paso 17B): tarjetas del club desde match_events
-  let amarillas = 0;
-  let rojas = 0;
-  const tarjetasPorJugador = new Map<string, { amarillas: number; rojas: number }>();
+  // 5. EVENTOS PROPIOS DEL CLUB: Anotadores (puntos + fundamentos) y Sanciones FIVB
+  // Privacidad: solo se consultan eventos donde `team_id` pertenece a este club y nunca errores rivales.
+  let advertencias = 0;
+  let castigos = 0;
+  let expulsionesSet = 0;
+  let descalificaciones = 0;
+
+  const sancionesPorJugador = new Map<
+    string,
+    { advertencias: number; castigos: number; expulsionesSet: number; descalificaciones: number }
+  >();
+  const puntosPorJugador = new Map<
+    string,
+    { total: number; remates: number; bloqueos: number; aces: number; deJuego: number }
+  >();
 
   if (teamIds.length > 0) {
-    const { data: eventos } = await supabase
+    let eventosClub: EventoClub[] = [];
+    const resEv = await supabase
       .from("match_events")
-      .select("tipo, player_id")
+      .select("tipo, origen_punto, player_id")
       .in("team_id", teamIds)
-      .in("tipo", ["amarilla", "roja"]);
+      .limit(10000);
 
-    for (const e of eventos ?? []) {
-      const prev = tarjetasPorJugador.get(e.player_id) ?? { amarillas: 0, rojas: 0 };
-      if (e.tipo === "amarilla") {
-        amarillas++;
-        prev.amarillas++;
-      } else {
-        rojas++;
-        prev.rojas++;
+    if (resEv.error) {
+      const fbEv = await supabase
+        .from("match_events")
+        .select("tipo, player_id")
+        .in("team_id", teamIds)
+        .limit(10000);
+      eventosClub = (fbEv.data ?? []) as EventoClub[];
+    } else {
+      eventosClub = (resEv.data ?? []) as EventoClub[];
+    }
+
+    for (const e of eventosClub) {
+      if (!e.player_id) continue;
+
+      const origen = clasificarOrigenClub(e);
+      if (origen) {
+        const prev = puntosPorJugador.get(e.player_id) ?? {
+          total: 0,
+          remates: 0,
+          bloqueos: 0,
+          aces: 0,
+          deJuego: 0,
+        };
+        prev.total += 1;
+        if (origen === "remate") prev.remates += 1;
+        else if (origen === "bloqueo") prev.bloqueos += 1;
+        else if (origen === "saque_ace") prev.aces += 1;
+        else if (origen === "de_juego") prev.deJuego += 1;
+        puntosPorJugador.set(e.player_id, prev);
+        continue;
       }
-      tarjetasPorJugador.set(e.player_id, prev);
+
+      if (
+        e.tipo === "tarjeta_amarilla" ||
+        e.tipo === "amarilla" ||
+        e.tipo === "tarjeta_roja" ||
+        e.tipo === "roja" ||
+        e.tipo === "expulsion_set" ||
+        e.tipo === "descalificacion"
+      ) {
+        const prev = sancionesPorJugador.get(e.player_id) ?? {
+          advertencias: 0,
+          castigos: 0,
+          expulsionesSet: 0,
+          descalificaciones: 0,
+        };
+        if (e.tipo === "tarjeta_amarilla" || e.tipo === "amarilla") {
+          advertencias++;
+          prev.advertencias++;
+        } else if (e.tipo === "tarjeta_roja" || e.tipo === "roja") {
+          castigos++;
+          prev.castigos++;
+        } else if (e.tipo === "expulsion_set") {
+          expulsionesSet++;
+          prev.expulsionesSet++;
+        } else if (e.tipo === "descalificacion") {
+          descalificaciones++;
+          prev.descalificaciones++;
+        }
+        sancionesPorJugador.set(e.player_id, prev);
+      }
     }
   }
 
@@ -181,17 +362,48 @@ export default async function ClubEstadisticasPage() {
       `${j.players?.first_name ?? ""} ${j.players?.last_name ?? ""}`.trim() || "Jugador",
     ])
   );
-  const masAmonestados = Array.from(tarjetasPorJugador.entries())
-    .map(([playerId, v]) => ({
-      playerId,
-      nombre: nombreJugador.get(playerId) ?? "Jugador (ex plantel)",
-      total: v.amarillas + v.rojas * 2,
-      detalle: `${v.amarillas} am · ${v.rojas} ro`,
-    }))
+
+  const maximosAnotadoresClub = Array.from(puntosPorJugador.entries())
+    .map(([playerId, v]) => {
+      const partes: string[] = [];
+      if (v.remates > 0) partes.push(`${v.remates} Rem`);
+      if (v.bloqueos > 0) partes.push(`${v.bloqueos} Bloq`);
+      if (v.aces > 0) partes.push(`${v.aces} Ace`);
+      if (v.deJuego > 0) partes.push(`${v.deJuego} Jue`);
+      return {
+        playerId,
+        nombre: nombreJugador.get(playerId) ?? "Jugador (ex plantel)",
+        total: v.total,
+        detalle: partes.length > 0 ? partes.join(" · ") : `${v.total} pts`,
+      };
+    })
     .sort((a, b) => b.total - a.total)
     .slice(0, 5);
 
-  // 6. FINANZAS (Paso 17B): resumen de cargos del club
+  const masSancionados = Array.from(sancionesPorJugador.entries())
+    .map(([playerId, v]) => {
+      const partes: string[] = [];
+      if (v.advertencias > 0) partes.push(`${v.advertencias} Adv`);
+      if (v.castigos > 0) partes.push(`${v.castigos} Cast`);
+      if (v.expulsionesSet > 0) partes.push(`${v.expulsionesSet} Exp`);
+      if (v.descalificaciones > 0) partes.push(`${v.descalificaciones} Desc`);
+      return {
+        playerId,
+        nombre: nombreJugador.get(playerId) ?? "Jugador (ex plantel)",
+        total:
+          v.advertencias * 1 +
+          v.castigos * 2 +
+          v.expulsionesSet * 3 +
+          v.descalificaciones * 4,
+        detalle: partes.join(" · "),
+      };
+    })
+    .sort((a, b) => b.total - a.total)
+    .slice(0, 5);
+
+  const totalSanciones = advertencias + castigos + expulsionesSet + descalificaciones;
+
+  // 6. FINANZAS: resumen de cargos del club
   const { data: cargos } = await supabase
     .from("treasury_charges")
     .select("monto, status, fecha_vencimiento")
@@ -222,11 +434,12 @@ export default async function ClubEstadisticasPage() {
           Estadísticas de {club.name}
         </h2>
         <p className="text-slate-500 text-xs mt-0.5">
-          Rendimiento deportivo, disciplina, finanzas y documentación de tu club.
+          Rendimiento por sets y puntos, anotadores, sanciones FIVB, finanzas y documentación de tu
+          club.
         </p>
       </div>
 
-      {/* PANEL DE ALERTAS (Paso 17B) */}
+      {/* PANEL DE ALERTAS */}
       {hayAlertas ? (
         <section className="bg-rose-50/60 border border-rose-200 rounded-2xl p-5 flex flex-col gap-3">
           <h3 className="font-serif text-base font-black text-rose-800 flex items-center gap-2">
@@ -285,9 +498,13 @@ export default async function ClubEstadisticasPage() {
             <Users className="w-6 h-6" />
           </div>
           <div>
-            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wide block">Roster Completo</span>
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wide block">
+              Roster Completo
+            </span>
             <span className="text-xl font-black text-[#1A2A44]">{totalJugadores} Jugadores</span>
-            <span className="text-[10px] text-green-600 font-semibold block">{listos} con documentación completa</span>
+            <span className="text-[10px] text-green-600 font-semibold block">
+              {listos} con documentación completa
+            </span>
           </div>
         </div>
 
@@ -297,10 +514,12 @@ export default async function ClubEstadisticasPage() {
             <Trophy className="w-6 h-6" />
           </div>
           <div>
-            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wide block">Partidos Oficiales</span>
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wide block">
+              Partidos Oficiales
+            </span>
             <span className="text-xl font-black text-[#1A2A44]">{pj} Jugados</span>
             <span className="text-[10px] text-slate-500 font-semibold block">
-              {pg}G / {pe}E / {pp}P
+              {pg}G · {pp}P ({puntosFederativos} pts FVF)
             </span>
           </div>
         </div>
@@ -311,8 +530,12 @@ export default async function ClubEstadisticasPage() {
             <ArrowRightLeft className="w-6 h-6" />
           </div>
           <div>
-            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wide block">Pases Efectivizados</span>
-            <span className="text-xl font-black text-[#1A2A44]">{Number(pasesRecibidos) + Number(pasesCedidos)} Pases</span>
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wide block">
+              Pases Efectivizados
+            </span>
+            <span className="text-xl font-black text-[#1A2A44]">
+              {Number(pasesRecibidos) + Number(pasesCedidos)} Pases
+            </span>
             <span className="text-[10px] text-purple-600 font-semibold block">
               +{pasesRecibidos} incorporados / -{pasesCedidos} cedidos
             </span>
@@ -320,12 +543,12 @@ export default async function ClubEstadisticasPage() {
         </div>
       </div>
 
-      {/* Panel Deportivo Detallado */}
+      {/* Panel Deportivo Detallado — Voleibol FVF */}
       <section className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm flex flex-col gap-6">
         <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
           <Award className="w-5 h-5 text-[#F97316]" />
           <h3 className="font-serif text-base font-black text-[#1A2A44]">
-            Rendimiento Deportivo de la Temporada
+            Rendimiento Deportivo de la Temporada (Sets y Puntos)
           </h3>
         </div>
 
@@ -338,75 +561,144 @@ export default async function ClubEstadisticasPage() {
           </div>
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-center">
-            {/* Goles Favor */}
+            {/* Sets a Favor */}
             <div className="bg-slate-50 border rounded-xl p-4">
-              <span className="text-[10px] font-bold text-slate-400 uppercase block tracking-wider">Goles a Favor (GF)</span>
-              <p className="text-2xl font-black text-green-700 mt-1">{gf}</p>
+              <span className="text-[10px] font-bold text-slate-400 uppercase block tracking-wider">
+                Sets a Favor (SF)
+              </span>
+              <p className="text-2xl font-black text-green-700 mt-1">{sf}</p>
               <span className="text-[9px] text-slate-500 font-medium block mt-0.5">
-                {(gf / pj).toFixed(1)} goles p/partido
+                {sc} en contra · dif {sf - sc >= 0 ? `+${sf - sc}` : sf - sc}
               </span>
             </div>
 
-            {/* Goles Contra */}
+            {/* Cociente de Sets */}
             <div className="bg-slate-50 border rounded-xl p-4">
-              <span className="text-[10px] font-bold text-slate-400 uppercase block tracking-wider">Goles en Contra (GC)</span>
-              <p className="text-2xl font-black text-red-700 mt-1">{gc}</p>
+              <span className="text-[10px] font-bold text-slate-400 uppercase block tracking-wider">
+                Cociente de Sets
+              </span>
+              <p className="text-2xl font-black text-[#1A2A44] mt-1">{cocienteSetsTexto}</p>
               <span className="text-[9px] text-slate-500 font-medium block mt-0.5">
-                {(gc / pj).toFixed(1)} goles p/partido
+                {(sf / pj).toFixed(1)} sets ganados p/partido
               </span>
             </div>
 
-            {/* Diferencia */}
-            <div className="bg-slate-50 border rounded-xl p-4">
-              <span className="text-[10px] font-bold text-slate-400 uppercase block tracking-wider">Diferencia de Gol</span>
-              <p className="text-2xl font-black text-[#1A2A44] mt-1">
-                {gf - gc > 0 ? `+${gf - gc}` : gf - gc}
-              </p>
-              <span className="text-[9px] text-slate-500 font-medium block mt-0.5">DIF global</span>
-            </div>
+            {/* Tantos a Favor / Contra o Sets en Contra */}
+            {pf + pc > 0 ? (
+              <div className="bg-slate-50 border rounded-xl p-4">
+                <span className="text-[10px] font-bold text-slate-400 uppercase block tracking-wider">
+                  Tantos (PF / PC)
+                </span>
+                <p className="text-2xl font-black text-blue-700 mt-1">
+                  {pf} / {pc}
+                </p>
+                <span className="text-[9px] text-slate-500 font-medium block mt-0.5">
+                  Cociente {cocienteTantosTexto}
+                </span>
+              </div>
+            ) : (
+              <div className="bg-slate-50 border rounded-xl p-4">
+                <span className="text-[10px] font-bold text-slate-400 uppercase block tracking-wider">
+                  Sets en Contra (SC)
+                </span>
+                <p className="text-2xl font-black text-red-700 mt-1">{sc}</p>
+                <span className="text-[9px] text-slate-500 font-medium block mt-0.5">
+                  {(sc / pj).toFixed(1)} sets cedidos p/partido
+                </span>
+              </div>
+            )}
 
-            {/* Efectividad */}
+            {/* Efectividad Federativa 3-2-1-0 */}
             <div className="bg-slate-50 border rounded-xl p-4">
-              <span className="text-[10px] font-bold text-slate-400 uppercase block tracking-wider">Efectividad de Puntos</span>
+              <span className="text-[10px] font-bold text-slate-400 uppercase block tracking-wider">
+                Efectividad FVF
+              </span>
               <p className="text-2xl font-black text-[#F97316] mt-1">{efectividad.toFixed(0)}%</p>
               <span className="text-[9px] text-slate-500 font-medium block mt-0.5">
-                {pg * 3 + pe} de {pj * 3} pts posibles
+                {puntosFederativos} de {pj * 3} pts (3-2-1-0)
               </span>
             </div>
           </div>
         )}
       </section>
 
-      {/* DISCIPLINA + FINANZAS (Paso 17B) */}
+      {/* Máximos Anotadores del Club (solo datos propios) */}
+      {maximosAnotadoresClub.length > 0 && (
+        <section className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm flex flex-col gap-3">
+          <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
+            <Medal className="w-5 h-5 text-[#F97316]" />
+            <h3 className="font-serif text-base font-black text-[#1A2A44]">
+              Máximos Anotadores del Club
+            </h3>
+          </div>
+          <div className="flex flex-col gap-1.5">
+            {maximosAnotadoresClub.map((j, idx) => (
+              <div
+                key={j.playerId}
+                className="flex items-center justify-between text-xs border-b border-slate-50 last:border-0 py-1.5 gap-3"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="w-5 h-5 rounded-full bg-orange-50 text-[#F97316] text-[10px] font-black flex items-center justify-center shrink-0">
+                    {idx + 1}
+                  </span>
+                  <span className="font-bold text-[#1A2A44] truncate">{j.nombre}</span>
+                </div>
+                <div className="text-right shrink-0">
+                  <span className="font-black text-[#F97316]">{j.total} pts</span>
+                  <span className="block text-[10px] text-slate-400">{j.detalle}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* SANCIONES FIVB + FINANZAS */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {/* Disciplina */}
+        {/* Sanciones FIVB */}
         <section className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm flex flex-col gap-4">
           <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
             <ShieldAlert className="w-5 h-5 text-rose-500" />
-            <h3 className="font-serif text-base font-black text-[#1A2A44]">Disciplina</h3>
+            <h3 className="font-serif text-base font-black text-[#1A2A44]">Sanciones FIVB</h3>
           </div>
-          <div className="grid grid-cols-2 gap-4 text-center">
-            <div className="bg-amber-50 border border-amber-200 rounded-xl p-4">
-              <span className="text-[10px] font-bold text-amber-600 uppercase block tracking-wider">Amarillas</span>
-              <p className="text-2xl font-black text-amber-700 mt-1">{amarillas}</p>
+          <div className="grid grid-cols-2 gap-3 text-center">
+            <div className="bg-amber-50 border border-amber-200 rounded-xl p-3">
+              <span className="text-[10px] font-bold text-amber-600 uppercase block tracking-wider">
+                Advertencias
+              </span>
+              <p className="text-2xl font-black text-amber-700 mt-1">{advertencias}</p>
               <span className="text-[9px] text-amber-600 font-medium block mt-0.5">
-                {pj > 0 ? (amarillas / pj).toFixed(1) : "0"} por partido
+                Amarilla FIVB
               </span>
             </div>
-            <div className="bg-rose-50 border border-rose-200 rounded-xl p-4">
-              <span className="text-[10px] font-bold text-rose-600 uppercase block tracking-wider">Rojas</span>
-              <p className="text-2xl font-black text-rose-700 mt-1">{rojas}</p>
-              <span className="text-[9px] text-rose-600 font-medium block mt-0.5">
-                {pj > 0 ? (rojas / pj).toFixed(2) : "0"} por partido
+            <div className="bg-rose-50 border border-rose-200 rounded-xl p-3">
+              <span className="text-[10px] font-bold text-rose-600 uppercase block tracking-wider">
+                Castigos
               </span>
+              <p className="text-2xl font-black text-rose-700 mt-1">{castigos}</p>
+              <span className="text-[9px] text-rose-600 font-medium block mt-0.5">
+                Roja · punto rival
+              </span>
+            </div>
+            <div className="bg-orange-50 border border-orange-200 rounded-xl p-3">
+              <span className="text-[10px] font-bold text-orange-700 uppercase block tracking-wider">
+                Expulsiones de set
+              </span>
+              <p className="text-xl font-black text-orange-800 mt-1">{expulsionesSet}</p>
+            </div>
+            <div className="bg-slate-100 border border-slate-200 rounded-xl p-3">
+              <span className="text-[10px] font-bold text-slate-600 uppercase block tracking-wider">
+                Descalificaciones
+              </span>
+              <p className="text-xl font-black text-[#1A2A44] mt-1">{descalificaciones}</p>
             </div>
           </div>
-          {masAmonestados.length > 0 && (
+          {masSancionados.length > 0 && (
             <div className="flex flex-col gap-1.5">
               <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">
-                Jugadores con más fichas
+                Jugadores con sanciones FIVB
               </span>
-              {masAmonestados.map((j) => (
+              {masSancionados.map((j) => (
                 <div
                   key={j.playerId}
                   className="flex items-center justify-between text-xs border-b border-slate-50 last:border-0 py-1.5"
@@ -417,9 +709,9 @@ export default async function ClubEstadisticasPage() {
               ))}
             </div>
           )}
-          {amarillas === 0 && rojas === 0 && (
+          {totalSanciones === 0 && (
             <p className="text-xs text-slate-400 font-semibold text-center py-2">
-              Sin tarjetas registradas todavía. ¡Excelente conducta!
+              Sin sanciones FIVB registradas todavía. ¡Excelente conducta!
             </p>
           )}
         </section>
@@ -441,7 +733,9 @@ export default async function ClubEstadisticasPage() {
           <div className="grid grid-cols-2 gap-4 text-center">
             <div
               className={`rounded-xl p-4 border ${
-                deudaPendiente > 0 ? "bg-amber-50 border-amber-200" : "bg-emerald-50 border-emerald-200"
+                deudaPendiente > 0
+                  ? "bg-amber-50 border-amber-200"
+                  : "bg-emerald-50 border-emerald-200"
               }`}
             >
               <span
@@ -465,7 +759,9 @@ export default async function ClubEstadisticasPage() {
               )}
             </div>
             <div className="bg-slate-50 border rounded-xl p-4">
-              <span className="text-[10px] font-bold text-slate-400 uppercase block tracking-wider">Cargos pagados</span>
+              <span className="text-[10px] font-bold text-slate-400 uppercase block tracking-wider">
+                Cargos pagados
+              </span>
               <p className="text-xl font-black text-[#1A2A44] mt-1">{cargosPagados}</p>
               <span className="text-[9px] text-slate-500 font-medium block mt-0.5">
                 <Banknote className="w-3 h-3 inline-block" /> histórico del club

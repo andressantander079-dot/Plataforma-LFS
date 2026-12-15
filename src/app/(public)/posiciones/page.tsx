@@ -1,14 +1,78 @@
 import Link from "next/link";
-import { ListOrdered, Shield, Trophy } from "lucide-react";
+import { ListOrdered, Trophy } from "lucide-react";
 import { createLfsServerClient } from "@/lib/infrastructure/supabase/server";
-import { calcularTabla, vallaMenosVencida } from "@/lib/core/competencias/tabla";
+import {
+  calculateStandings,
+  type FilaTablaVoley,
+  type PartidoVoleyParaTabla,
+} from "@/lib/core/competencias/tabla";
+import {
+  BADGE_RAMA_CLASE,
+  BRAND_FVF,
+  ETIQUETA_RAMA,
+  type RamaCompetencia,
+} from "@/lib/config/brand";
 import { TablaPosiciones } from "@/components/competencias/TablaPosiciones";
 
 /**
- * POSICIONES PÚBLICAS
- * Abierto a todo el mundo (sin login). Tabla automática por torneo,
- * calculada solo con resultados confirmados por la federación.
+ * POSICIONES PÚBLICAS — FEDERACIÓN DE VOLEIBOL FUEGUINA (FVF)
+ * Abierto a todo el mundo (sin login). Tabla federativa 3-2-1-0 por torneo,
+ * calculada con sets y tantos oficiales de resultados confirmados.
  */
+
+function normalizarRama(rama: unknown): RamaCompetencia {
+  if (rama === "femenino" || rama === "masculino" || rama === "mixto") return rama;
+  return "mixto";
+}
+
+function normalizarFormatoSets(val: unknown): 3 | 5 {
+  return val === 3 ? 3 : 5;
+}
+
+function extraerTantosPartido(
+  partido: {
+    id: string;
+    home_score: number | null;
+    away_score: number | null;
+    status?: string | null;
+    sheet_data?: unknown;
+  },
+  setsPorPartido: Map<string, Array<{ home_points: number; away_points: number }>>
+): { homePoints: number; awayPoints: number } {
+  const dbSets = setsPorPartido.get(partido.id);
+  if (dbSets && dbSets.length > 0) {
+    return dbSets.reduce(
+      (acc, s) => ({
+        homePoints: acc.homePoints + (s.home_points ?? 0),
+        awayPoints: acc.awayPoints + (s.away_points ?? 0),
+      }),
+      { homePoints: 0, awayPoints: 0 }
+    );
+  }
+
+  const sheet = (partido.sheet_data ?? {}) as Record<string, unknown>;
+  if (Array.isArray(sheet.sets) && sheet.sets.length > 0) {
+    return (sheet.sets as Array<{ home?: number; away?: number }>).reduce(
+      (acc, s) => ({
+        homePoints: acc.homePoints + Number(s?.home ?? 0),
+        awayPoints: acc.awayPoints + Number(s?.away ?? 0),
+      }),
+      { homePoints: 0, awayPoints: 0 }
+    );
+  }
+
+  if (partido.status === "wo") {
+    const hs = partido.home_score ?? 0;
+    const as_ = partido.away_score ?? 0;
+    return {
+      homePoints: hs > as_ ? hs * 25 : 0,
+      awayPoints: as_ > hs ? as_ * 25 : 0,
+    };
+  }
+
+  return { homePoints: 0, awayPoints: 0 };
+}
+
 export default async function PosicionesPublico({
   searchParams,
 }: {
@@ -19,7 +83,7 @@ export default async function PosicionesPublico({
 
   const { data: torneos } = await supabase
     .from("competitions")
-    .select("id, name, season, status, format, points_win, points_draw, points_loss, tiebreaker, categories(name)")
+    .select("id, name, season, status, format, rama, formato_sets, formato_sets_playoff, categories(name)")
     .order("created_at", { ascending: false });
 
   const seleccionado =
@@ -27,27 +91,32 @@ export default async function PosicionesPublico({
     (torneos ?? []).find((t) => t.status === "en_curso") ??
     (torneos ?? [])[0];
 
-  interface FilaConNombre {
-    nombre: string;
-    teamId: string;
-    puntos: number;
-    pj: number;
-    pg: number;
-    pe: number;
-    pp: number;
-    gf: number;
-    gc: number;
-    dif: number;
-  }
+  const ramaSeleccionada: RamaCompetencia = seleccionado
+    ? normalizarRama(seleccionado.rama)
+    : "mixto";
+  const formatoSeleccionado: 3 | 5 = seleccionado
+    ? normalizarFormatoSets(seleccionado.formato_sets)
+    : 5;
 
-  let secciones: { titulo: string | null; filas: FilaConNombre[]; vallaId: string | null }[] = [];
+  let secciones: { titulo: string | null; filas: FilaTablaVoley[] }[] = [];
   let campeon: string | null = null;
 
   if (seleccionado) {
-    const { data: insc } = await supabase
-      .from("competition_teams")
-      .select("team_id, teams(name)")
-      .eq("competition_id", seleccionado.id);
+    const [{ data: insc }, { data: confirmados }] = await Promise.all([
+      supabase
+        .from("competition_teams")
+        .select("team_id, teams(name)")
+        .eq("competition_id", seleccionado.id),
+      // La tabla se alimenta SOLO de la fase regular (los playoffs no suman puntos)
+      supabase
+        .from("matches")
+        .select(
+          "id, home_team_id, away_team_id, home_score, away_score, stage, group_name, status, formato_sets, sheet_data"
+        )
+        .eq("competition_id", seleccionado.id)
+        .eq("result_confirmed", true),
+    ]);
+
     const nombreEquipo = new Map(
       (insc ?? []).map((i) => [
         i.team_id,
@@ -55,51 +124,64 @@ export default async function PosicionesPublico({
       ])
     );
 
-    // La tabla se alimenta SOLO de la fase regular (los playoffs no suman puntos)
-    const { data: confirmados } = await supabase
-      .from("matches")
-      .select("home_team_id, away_team_id, home_score, away_score, stage, group_name")
-      .eq("competition_id", seleccionado.id)
-      .eq("result_confirmed", true);
-
     const regulares = (confirmados ?? []).filter(
       (p) =>
         (p.stage ?? "fase_regular") === "fase_regular" &&
         p.home_score !== null &&
         p.away_score !== null
     );
-    const config = {
-      pointsWin: seleccionado.points_win,
-      pointsDraw: seleccionado.points_draw,
-      pointsLoss: seleccionado.points_loss,
-      tiebreaker: seleccionado.tiebreaker as "diferencia_gol" | "enfrentamiento_directo",
-    };
+
+    const setsPorPartido = new Map<string, Array<{ home_points: number; away_points: number }>>();
+    const regularIds = regulares.map((p) => p.id);
+    if (regularIds.length > 0) {
+      const { data: matchSets } = await supabase
+        .from("match_sets")
+        .select("match_id, home_points, away_points")
+        .in("match_id", regularIds);
+      for (const s of matchSets ?? []) {
+        const lista = setsPorPartido.get(s.match_id) ?? [];
+        lista.push({
+          home_points: s.home_points ?? 0,
+          away_points: s.away_points ?? 0,
+        });
+        setsPorPartido.set(s.match_id, lista);
+      }
+    }
 
     const armarSeccion = (
       titulo: string | null,
       teamIds: string[],
       partidos: typeof regulares
     ) => {
-      const tabla = calcularTabla(
-        teamIds,
-        partidos.map((p) => ({
+      const equipos = teamIds.map((teamId) => ({
+        teamId,
+        nombre: nombreEquipo.get(teamId) ?? "—",
+      }));
+      const partidosVoley: PartidoVoleyParaTabla[] = partidos.map((p) => {
+        const { homePoints, awayPoints } = extraerTantosPartido(p, setsPorPartido);
+        const formatoPartido: 3 | 5 =
+          p.formato_sets === 3 || p.formato_sets === 5 ? p.formato_sets : formatoSeleccionado;
+        return {
           homeTeamId: p.home_team_id,
           awayTeamId: p.away_team_id,
-          homeScore: p.home_score!,
-          awayScore: p.away_score!,
-        })),
-        config
-      );
-      const valla = vallaMenosVencida(tabla);
+          homeSets: p.home_score!,
+          awaySets: p.away_score!,
+          homePoints,
+          awayPoints,
+          formatoSets: formatoPartido,
+        };
+      });
+
       return {
         titulo,
-        vallaId: valla?.teamId ?? null,
-        filas: tabla.map((f) => ({ ...f, nombre: nombreEquipo.get(f.teamId) ?? "—" })),
+        filas: calculateStandings(equipos, partidosVoley),
       };
     };
 
     if (seleccionado.format === "grupos_playoffs") {
-      const grupos = [...new Set(regulares.map((p) => p.group_name).filter(Boolean))].sort() as string[];
+      const grupos = [
+        ...new Set(regulares.map((p) => p.group_name).filter(Boolean)),
+      ].sort() as string[];
       secciones = grupos.map((g) => {
         const delGrupo = regulares.filter((p) => p.group_name === g);
         const equipos = [...new Set(delGrupo.flatMap((p) => [p.home_team_id, p.away_team_id]))];
@@ -119,39 +201,64 @@ export default async function PosicionesPublico({
     if (final) {
       campeon =
         nombreEquipo.get(
-          final.home_score > final.away_score ? final.home_team_id : final.away_team_id
+          final.home_score! > final.away_score! ? final.home_team_id : final.away_team_id
         ) ?? null;
     }
   }
 
   return (
-    <div className="max-w-4xl mx-auto px-4 py-8 flex flex-col gap-6">
+    <div className="max-w-5xl mx-auto px-4 py-8 flex flex-col gap-6">
       <div className="text-center flex flex-col gap-1">
         <h1 className="font-serif text-3xl font-black text-[#1A2A44] flex items-center justify-center gap-2">
           <ListOrdered className="w-7 h-7 text-[#F97316]" />
           Posiciones
         </h1>
         <p className="text-slate-500 text-sm">
-          Tablas oficiales — Federación de Voleibol Fueguina
+          Tablas oficiales de Voleibol — {BRAND_FVF.nombreOficial} ({BRAND_FVF.sigla})
         </p>
       </div>
 
-      {/* Selector de torneo */}
+      {/* Selector de torneo con badges de Rama y Formato de sets */}
       <div className="flex flex-wrap justify-center gap-2">
         {(torneos ?? []).map((t) => {
           const activo = seleccionado?.id === t.id;
           const categoria = (t.categories as unknown as { name: string } | null)?.name;
+          const rama = normalizarRama(t.rama);
+          const formato = normalizarFormatoSets(t.formato_sets);
+
           return (
             <Link
               key={t.id}
               href={`/posiciones?torneo=${t.id}`}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition border ${
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition border flex flex-wrap items-center gap-1.5 ${
                 activo
-                  ? "bg-[#1A2A44] text-white border-[#1A2A44]"
+                  ? "bg-[#1A2A44] text-white border-[#1A2A44] shadow-sm"
                   : "bg-white text-[#1A2A44] border-slate-300 hover:border-[#F97316]"
               }`}
             >
-              {t.name} {categoria ? `· ${categoria}` : ""}
+              <span>
+                {t.name}
+                {categoria ? ` · ${categoria}` : ""}
+              </span>
+              <span
+                className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-md border ${
+                  activo
+                    ? "bg-white/15 text-white border-white/25"
+                    : BADGE_RAMA_CLASE[rama]
+                }`}
+              >
+                {ETIQUETA_RAMA[rama]}
+              </span>
+              <span
+                title={formato === 3 ? "Al mejor de 3 sets" : "Al mejor de 5 sets"}
+                className={`text-[10px] font-black px-1.5 py-0.5 rounded-md ${
+                  activo
+                    ? "bg-[#F97316] text-white"
+                    : "bg-orange-50 text-[#F97316] border border-orange-200"
+                }`}
+              >
+                Bo{formato}
+              </span>
             </Link>
           );
         })}
@@ -187,22 +294,36 @@ export default async function PosicionesPublico({
             className="bg-white border border-slate-200 rounded-2xl shadow-sm p-4 sm:p-6 flex flex-col gap-3"
           >
             <div className="flex items-center justify-between gap-2 flex-wrap">
-              <h2 className="font-serif text-lg font-black text-[#1A2A44]">
-                {seccion.titulo ? `${seleccionado.name} · ${seccion.titulo}` : seleccionado.name}
-              </h2>
-              {seccion.vallaId && (
-                <span className="text-[10px] font-bold text-green-700 bg-green-50 rounded-full px-2.5 py-1 flex items-center gap-1">
-                  <Shield className="w-3 h-3" />
-                  Valla menos vencida:{" "}
-                  {seccion.filas.find((f) => f.teamId === seccion.vallaId)?.nombre}
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-serif text-lg font-black text-[#1A2A44]">
+                  {seccion.titulo ? `${seleccionado.name} · ${seccion.titulo}` : seleccionado.name}
+                </h2>
+                <span
+                  className={`text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full border ${BADGE_RAMA_CLASE[ramaSeleccionada]}`}
+                >
+                  {ETIQUETA_RAMA[ramaSeleccionada]}
+                </span>
+                <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-orange-50 text-[#F97316] border border-orange-200">
+                  Bo{formatoSeleccionado} · Al mejor de {formatoSeleccionado} sets
+                </span>
+              </div>
+              {seleccionado.season && (
+                <span className="text-[11px] font-bold text-slate-400">
+                  Temporada {seleccionado.season}
                 </span>
               )}
             </div>
-            <TablaPosiciones filas={seccion.filas} vallaId={seccion.vallaId} />
+
+            <TablaPosiciones
+              filasFederativas={seccion.filas}
+              formatoSets={formatoSeleccionado}
+              mostrarLeyenda={idx === secciones.length - 1}
+            />
+
             {idx === secciones.length - 1 && (
               <p className="text-[10px] text-slate-400">
-                Se actualiza automáticamente con los resultados confirmados por la federación.
-                Los partidos de playoff no suman puntos.
+                Se actualiza automáticamente con los resultados confirmados por la {BRAND_FVF.sigla}.
+                Los partidos de Play-Offs no suman puntos en la tabla general.
               </p>
             )}
           </div>

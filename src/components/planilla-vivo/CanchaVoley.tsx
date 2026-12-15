@@ -31,7 +31,7 @@ function IconoPelotaVoley({ size = 14 }: { size?: number }) {
   );
 }
 
-export function colorContrasteTexto(hex: string): "#000000" | "#FFFFFF" {
+export function colorContrasteTexto(hex: string): "#0F172A" | "#FFFFFF" {
   const limpio = hex.replace("#", "").trim();
   const full =
     limpio.length === 3
@@ -41,11 +41,14 @@ export function colorContrasteTexto(hex: string): "#000000" | "#FFFFFF" {
           .join("")
       : limpio;
   if (full.length !== 6) return "#FFFFFF";
-  const r = parseInt(full.slice(0, 2), 16);
-  const g = parseInt(full.slice(2, 4), 16);
-  const b = parseInt(full.slice(4, 6), 16);
-  const yiq = (r * 299 + g * 587 + b * 114) / 1000;
-  return yiq >= 140 ? "#000000" : "#FFFFFF";
+  const r = parseInt(full.slice(0, 2), 16) / 255;
+  const g = parseInt(full.slice(2, 4), 16) / 255;
+  const b = parseInt(full.slice(4, 6), 16) / 255;
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return "#FFFFFF";
+  const toLinear = (c: number) =>
+    c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  const luminance = 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+  return luminance >= 0.42 ? "#0F172A" : "#FFFFFF";
 }
 
 interface CanchaVoleyProps {
@@ -64,6 +67,8 @@ interface CanchaVoleyProps {
     home: [string, string];
     away: [string, string];
   };
+  colorLocalSecundario?: string;
+  colorVisitanteSecundario?: string;
   canchaExpandida?: boolean;
   onAbrirR5: (team: LadoEquipo) => void;
   onClickJugador: (jugador: JugadorCanchaVoley, team: LadoEquipo) => void;
@@ -92,12 +97,19 @@ export function CanchaVoley({
   localNombre,
   visitanteNombre,
   coloresEquipo,
+  colorLocalSecundario,
+  colorVisitanteSecundario,
   canchaExpandida = false,
   onAbrirR5,
   onClickJugador,
 }: CanchaVoleyProps) {
   const leftTeam: LadoEquipo = isSidesSwapped ? "away" : "home";
   const rightTeam: LadoEquipo = isSidesSwapped ? "home" : "away";
+
+  const obtenerSecundario = (team: LadoEquipo) =>
+    team === "home"
+      ? (colorLocalSecundario ?? coloresEquipo.home[1])
+      : (colorVisitanteSecundario ?? coloresEquipo.away[1]);
 
   const mapByZona = (arr: (JugadorCanchaVoley | null)[]) => {
     const map = new Map<ZonaCancha, JugadorCanchaVoley>();
@@ -118,6 +130,7 @@ export function CanchaVoley({
     const esRed = zona === 4 || zona === 3 || zona === 2;
     const estaAlSaque = servingTeam === team && zona === 1;
     const primary = coloresEquipo[team][0];
+    const secondary = obtenerSecundario(team);
     const contrast = colorContrasteTexto(primary);
 
     // Buscar si entró por sustitución regular para mostrar dorsal saliente
@@ -180,10 +193,10 @@ export function CanchaVoley({
               <div
                 className={`${
                   canchaExpandida ? "w-20 h-16 text-3xl" : "w-16 h-14 text-2xl"
-                } rounded-2xl flex items-center justify-center font-black shadow-md border-b-4 transition-all ${
+                } relative overflow-hidden rounded-2xl flex items-center justify-center font-black shadow-md border-2 border-b-4 transition-all ${
                   player.esLibero
                     ? "bg-gradient-to-br from-purple-600 to-fuchsia-700 text-white border-purple-900 ring-2 ring-purple-300"
-                    : "border-black/25"
+                    : ""
                 }`}
                 style={
                   player.esLibero
@@ -191,10 +204,22 @@ export function CanchaVoley({
                     : {
                         backgroundColor: primary,
                         color: contrast,
+                        borderColor: secondary,
+                        boxShadow: `0 6px 14px -4px rgba(15, 23, 42, 0.25), inset 0 0 0 1px rgba(255,255,255,0.18)`,
                       }
                 }
               >
-                {player.numero}
+                {/* Franja/cuello superior del color secundario */}
+                {!player.esLibero && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-0 inset-x-0 h-2 opacity-95"
+                    style={{ backgroundColor: secondary }}
+                  />
+                )}
+                <span className={!player.esLibero ? "relative z-[1] translate-y-[1px]" : undefined}>
+                  {player.numero}
+                </span>
               </div>
 
               {/* Badge Capitán */}
@@ -252,8 +277,11 @@ export function CanchaVoley({
       {/* Etiquetas de equipos en la cabecera de la cancha */}
       <div className="pointer-events-none absolute top-2 left-3 z-10 flex items-center gap-1.5 bg-[#1A2A44]/90 text-white text-[10px] font-black uppercase tracking-wider px-2.5 py-1 rounded-full shadow">
         <span
-          className="w-2.5 h-2.5 rounded-full border border-white/60"
-          style={{ backgroundColor: coloresEquipo[leftTeam][0] }}
+          className="w-3 h-3 rounded-full border-2 shrink-0"
+          style={{
+            backgroundColor: coloresEquipo[leftTeam][0],
+            borderColor: obtenerSecundario(leftTeam),
+          }}
         />
         <span className="truncate max-w-[140px]">
           {leftTeam === "home" ? localNombre : visitanteNombre}
@@ -264,8 +292,11 @@ export function CanchaVoley({
           {rightTeam === "home" ? localNombre : visitanteNombre}
         </span>
         <span
-          className="w-2.5 h-2.5 rounded-full border border-white/60"
-          style={{ backgroundColor: coloresEquipo[rightTeam][0] }}
+          className="w-3 h-3 rounded-full border-2 shrink-0"
+          style={{
+            backgroundColor: coloresEquipo[rightTeam][0],
+            borderColor: obtenerSecundario(rightTeam),
+          }}
         />
       </div>
 
@@ -293,10 +324,11 @@ export function CanchaVoley({
               <button
                 type="button"
                 onClick={() => onAbrirR5(leftTeam)}
-                className="px-6 py-3.5 rounded-2xl font-black text-xs md:text-sm uppercase tracking-wider shadow-2xl border-2 border-white/40 hover:scale-105 active:scale-95 transition flex items-center gap-2 cursor-pointer"
+                className="px-6 py-3.5 rounded-2xl font-black text-xs md:text-sm uppercase tracking-wider shadow-2xl border-2 hover:scale-105 active:scale-95 transition flex items-center gap-2 cursor-pointer"
                 style={{
                   backgroundColor: coloresEquipo[leftTeam][0],
                   color: colorContrasteTexto(coloresEquipo[leftTeam][0]),
+                  borderColor: obtenerSecundario(leftTeam),
                 }}
               >
                 <Sparkles className="w-4 h-4" />
@@ -333,10 +365,11 @@ export function CanchaVoley({
               <button
                 type="button"
                 onClick={() => onAbrirR5(rightTeam)}
-                className="px-6 py-3.5 rounded-2xl font-black text-xs md:text-sm uppercase tracking-wider shadow-2xl border-2 border-white/40 hover:scale-105 active:scale-95 transition flex items-center gap-2 cursor-pointer"
+                className="px-6 py-3.5 rounded-2xl font-black text-xs md:text-sm uppercase tracking-wider shadow-2xl border-2 hover:scale-105 active:scale-95 transition flex items-center gap-2 cursor-pointer"
                 style={{
                   backgroundColor: coloresEquipo[rightTeam][0],
                   color: colorContrasteTexto(coloresEquipo[rightTeam][0]),
+                  borderColor: obtenerSecundario(rightTeam),
                 }}
               >
                 <Shield className="w-4 h-4" />

@@ -7,14 +7,17 @@ import {
   ClipboardList,
   FileSpreadsheet,
   Filter,
+  Flame,
   Loader2,
   Medal,
   Shield,
   ShieldCheck,
   Store,
+  Target,
   TrendingUp,
   Trophy,
   Users,
+  Zap,
 } from "lucide-react";
 import {
   obtenerEstadisticasGlobales,
@@ -23,15 +26,19 @@ import {
   type RankingClub,
   type RankingJugador,
 } from "@/lib/actions/estadisticas-globales.actions";
+import { ETIQUETA_RAMA, type RamaCompetencia } from "@/lib/config/brand";
 
 const dinero = (n: number) =>
   n.toLocaleString("es-AR", { style: "currency", currency: "ARS", maximumFractionDigits: 0 });
 
 /**
- * ESTADÍSTICAS GLOBALES (Paso 17B): KPIs reales + evolución 6 meses +
- * rankings (jugadores y clubes), con filtro por torneo/temporada y
- * exportación a Excel con UNA HOJA POR SECCIÓN (write-excel-file, carga
- * dinámica solo al exportar).
+ * ESTADÍSTICAS GLOBALES FVF (Voleibol):
+ * KPIs reales, evolución de 6 meses (partidos, sets y puntos), rankings de
+ * máximos anotadores, especialistas por fundamento (remates, bloqueos, aces),
+ * sanciones FIVB, equipos más efectivos (sets / puntos 3-2-1-0) y exportación
+ * a Excel (.xlsx) con una hoja por sección.
+ *
+ * Privacidad: jamás expone errores individuales de jugadores entre clubes.
  */
 export function EstadisticasGlobalesPanel({
   filtros,
@@ -71,7 +78,7 @@ export function EstadisticasGlobalesPanel({
     aplicarFiltros(competitionId, t);
   };
 
-  // --- Exportación a Excel (write-excel-file se importa SOLO cuando se usa) ---
+  // --- Exportación a Excel (.xlsx) — terminología 100% Voleibol FVF ---
   const exportarExcel = async () => {
     setExportando(true);
     try {
@@ -81,7 +88,10 @@ export function EstadisticasGlobalesPanel({
 
       const hojas: HojaExcel[] = [];
 
-      const agregar = (nombre: string, filas: Record<string, string | number | null | undefined>[]) => {
+      const agregar = (
+        nombre: string,
+        filas: Record<string, string | number | null | undefined>[]
+      ) => {
         const origen = filas.length > 0 ? filas : [{ "Sin datos": "—" }];
         const columnas = Object.keys(origen[0]);
 
@@ -108,7 +118,7 @@ export function EstadisticasGlobalesPanel({
             col.length,
             ...origen.map((f) => String(f[col] ?? "—").length)
           );
-          return { width: Math.min(42, Math.max(12, maxLen + 4)) };
+          return { width: Math.min(44, Math.max(12, maxLen + 4)) };
         });
 
         hojas.push({
@@ -119,67 +129,116 @@ export function EstadisticasGlobalesPanel({
       };
 
       const { kpis } = datos;
-      agregar("KPIs", [
+      agregar("KPIs FVF", [
         { Indicador: "Jugadores activos", Valor: kpis.jugadores },
         { Indicador: "Clubes habilitados", Valor: kpis.clubes },
         { Indicador: "Partidos jugados", Valor: kpis.partidosJugados },
-        { Indicador: "Goles", Valor: kpis.goles },
-        { Indicador: "Tarjetas amarillas", Valor: kpis.amarillas },
-        { Indicador: "Tarjetas rojas", Valor: kpis.rojas },
+        { Indicador: "Sets disputados", Valor: kpis.setsJugados },
+        { Indicador: "Puntos anotados", Valor: kpis.puntosAnotados },
+        { Indicador: "Remates efectivos", Valor: kpis.remates },
+        { Indicador: "Bloqueos efectivos", Valor: kpis.bloqueos },
+        { Indicador: "Saques / Aces", Valor: kpis.aces },
+        { Indicador: "Sanciones FIVB - Advertencias", Valor: kpis.advertencias },
+        { Indicador: "Sanciones FIVB - Castigos", Valor: kpis.castigos },
+        { Indicador: "Sanciones FIVB - Expulsiones de set", Valor: kpis.expulsionesSet },
+        { Indicador: "Sanciones FIVB - Descalificaciones", Valor: kpis.descalificaciones },
         { Indicador: "Planillas aprobadas", Valor: kpis.planillasAprobadas },
         { Indicador: "Pases completados", Valor: kpis.pasesCompletados },
         { Indicador: "Recaudación (pagos aprobados)", Valor: kpis.recaudacion },
       ]);
+
       agregar(
-        "Evolución",
-        datos.evolucion.map((p) => ({ Mes: p.mes, Partidos: p.partidos, Goles: p.goles }))
-      );
-      agregar(
-        "Goleadores",
-        datos.goleadores.map((r, i) => ({
-          Puesto: i + 1,
-          Jugador: r.nombre,
-          Equipo: r.equipo,
-          Goles: r.valor,
+        "Evolución Mensual",
+        datos.evolucion.map((p) => ({
+          Mes: p.mes,
+          Partidos: p.partidos,
+          Sets: p.sets,
+          Puntos: p.puntos,
         }))
       );
+
       agregar(
-        "Disciplina jugadores",
-        datos.disciplinaJugadores.map((r, i) => ({
+        "Máximos Anotadores",
+        datos.maximosAnotadores.map((r, i) => ({
           Puesto: i + 1,
           Jugador: r.nombre,
           Equipo: r.equipo,
-          "Puntos disciplina": r.valor,
+          Puntos: r.valor,
+          Remates: r.desglose?.remates ?? 0,
+          Bloqueos: r.desglose?.bloqueos ?? 0,
+          Aces: r.desglose?.aces ?? 0,
+          "De juego": r.desglose?.deJuego ?? 0,
+        }))
+      );
+
+      const especialistas = [
+        ...datos.mejoresRematadores.map((r, i) => ({
+          Fundamento: "Remates",
+          Puesto: i + 1,
+          Jugador: r.nombre,
+          Equipo: r.equipo,
+          Cantidad: r.valor,
+          Detalle: r.detalle,
+        })),
+        ...datos.mejoresBloqueadores.map((r, i) => ({
+          Fundamento: "Bloqueos",
+          Puesto: i + 1,
+          Jugador: r.nombre,
+          Equipo: r.equipo,
+          Cantidad: r.valor,
+          Detalle: r.detalle,
+        })),
+        ...datos.mejoresSacadores.map((r, i) => ({
+          Fundamento: "Saques (Aces)",
+          Puesto: i + 1,
+          Jugador: r.nombre,
+          Equipo: r.equipo,
+          Cantidad: r.valor,
+          Detalle: r.detalle,
+        })),
+      ];
+      agregar("Remates - Bloqueos - Aces", especialistas);
+
+      agregar(
+        "Sanciones FIVB Jugadores",
+        datos.sancionesJugadores.map((r, i) => ({
+          Puesto: i + 1,
+          Jugador: r.nombre,
+          Equipo: r.equipo,
+          "Índice FIVB": r.valor,
           Detalle: r.detalle,
         }))
       );
+
       agregar(
-        "Clubes goleadores",
-        datos.clubesGoleadores.map((r, i) => ({
+        "Equipos más efectivos",
+        datos.equiposMasEfectivos.map((r, i) => ({
           Puesto: i + 1,
           Equipo: r.equipo,
           Club: r.club,
-          "Goles a favor": r.valor,
-          Detalle: r.detalle,
+          "Pts Federativos": r.valor,
+          "Sets y Puntos": r.detalle,
         }))
       );
+
       agregar(
-        "Fair play",
+        "Fair Play FIVB",
         datos.clubesFairPlay.map((r, i) => ({
           Puesto: i + 1,
           Equipo: r.equipo,
           Club: r.club,
-          "Puntos disciplina": r.valor,
+          "Índice FIVB": r.valor,
           Detalle: r.detalle,
         }))
       );
+
       agregar(
-        "Fichas por club",
-        datos.clubesFichas.map((r, i) => ({
+        "Sanciones FIVB Equipos",
+        datos.sancionesEquipos.map((r, i) => ({
           Puesto: i + 1,
           Equipo: r.equipo,
           Club: r.club,
-          Tarjetas: r.valor,
+          "Total Sanciones": r.valor,
           Detalle: r.detalle,
         }))
       );
@@ -187,7 +246,9 @@ export function EstadisticasGlobalesPanel({
       const torneo = filtros.torneos.find((t) => t.id === competitionId);
       const sufijo = [torneo?.nombre, temporada].filter(Boolean).join(" - ");
       const nombreArchivo =
-        `estadisticas-fvf${sufijo ? ` - ${sufijo}` : ""}.xlsx`.toLowerCase().replace(/\s+/g, "-");
+        `estadisticas-fvf-voley${sufijo ? ` - ${sufijo}` : ""}.xlsx`
+          .toLowerCase()
+          .replace(/\s+/g, "-");
 
       await writeXlsxFile(hojas, { fontFamily: "Arial", fontSize: 11 }).toFile(nombreArchivo);
     } catch {
@@ -199,7 +260,12 @@ export function EstadisticasGlobalesPanel({
 
   const { kpis } = datos;
   const maxPartidos = Math.max(1, ...datos.evolucion.map((p) => p.partidos));
-  const maxGoles = Math.max(1, ...datos.evolucion.map((p) => p.goles));
+  const usaSetsEnGrafico = datos.evolucion.some((p) => p.sets > 0);
+  const maxSecundario = Math.max(
+    1,
+    ...datos.evolucion.map((p) => (usaSetsEnGrafico ? p.sets : p.puntos))
+  );
+  const hayFundamentos = kpis.remates + kpis.bloqueos + kpis.aces > 0;
 
   const tarjetaKpi = (
     titulo: string,
@@ -210,7 +276,7 @@ export function EstadisticasGlobalesPanel({
   ) => (
     <div
       key={titulo}
-      className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-sm flex items-center gap-3"
+      className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-sm flex items-center gap-3 min-w-0"
     >
       <div
         className="w-11 h-11 rounded-xl flex items-center justify-center shrink-0"
@@ -219,13 +285,13 @@ export function EstadisticasGlobalesPanel({
         <Icono className="w-5 h-5" />
       </div>
       <div className="min-w-0">
-        <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest block">
+        <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest block truncate">
           {titulo}
         </span>
         <span className="text-lg font-serif font-black text-[#1A2A44] block leading-tight truncate">
           {valor}
         </span>
-        <span className="text-[10px] text-slate-400 font-semibold">{detalle}</span>
+        <span className="text-[10px] text-slate-400 font-semibold block truncate">{detalle}</span>
       </div>
     </div>
   );
@@ -235,54 +301,58 @@ export function EstadisticasGlobalesPanel({
     Icono: typeof Trophy,
     color: string,
     filas: RankingJugador[],
-    columna: string
+    columna: string,
+    vacioTexto = "Todavía no hay datos con este filtro."
   ) => (
     <div className="bg-white border border-slate-200/80 rounded-2xl shadow-sm overflow-hidden">
       <h3 className="px-5 py-4 font-serif text-base font-black text-[#1A2A44] flex items-center gap-2 border-b border-slate-100">
-        <Icono className="w-5 h-5" style={{ color }} /> {titulo}
+        <Icono className="w-5 h-5 shrink-0" style={{ color }} /> {titulo}
       </h3>
       {filas.length === 0 ? (
-        <p className="px-5 py-6 text-xs text-slate-400 font-semibold">
-          Todavía no hay datos con este filtro.
-        </p>
+        <p className="px-5 py-6 text-xs text-slate-400 font-semibold">{vacioTexto}</p>
       ) : (
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="text-[9px] font-black uppercase tracking-widest text-slate-400 border-b border-slate-100">
-              <th className="text-left px-5 py-2 w-8">#</th>
-              <th className="text-left px-2 py-2">Jugador</th>
-              <th className="text-left px-2 py-2 hidden sm:table-cell">Equipo</th>
-              <th className="text-right px-5 py-2">{columna}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {filas.map((r, i) => (
-              <tr key={r.jugadorId} className="border-b border-slate-50 last:border-0">
-                <td className="px-5 py-2.5">
-                  <span
-                    className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-black ${
-                      i === 0
-                        ? "bg-[#F97316] text-white"
-                        : i < 3
-                          ? "bg-orange-100 text-[#F97316]"
-                          : "bg-slate-100 text-slate-400"
-                    }`}
-                  >
-                    {i + 1}
-                  </span>
-                </td>
-                <td className="px-2 py-2.5 font-bold text-[#1A2A44]">{r.nombre}</td>
-                <td className="px-2 py-2.5 text-xs text-slate-500 hidden sm:table-cell">
-                  {r.equipo}
-                </td>
-                <td className="px-5 py-2.5 text-right">
-                  <span className="font-black text-[#1A2A44]">{r.valor}</span>
-                  <span className="block text-[10px] text-slate-400">{r.detalle}</span>
-                </td>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-[9px] font-black uppercase tracking-widest text-slate-400 border-b border-slate-100">
+                <th className="text-left px-5 py-2 w-8">#</th>
+                <th className="text-left px-2 py-2">Jugador</th>
+                <th className="text-left px-2 py-2 hidden sm:table-cell">Equipo</th>
+                <th className="text-right px-5 py-2">{columna}</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {filas.map((r, i) => (
+                <tr key={r.jugadorId} className="border-b border-slate-50 last:border-0">
+                  <td className="px-5 py-2.5">
+                    <span
+                      className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-black ${
+                        i === 0
+                          ? "bg-[#F97316] text-white"
+                          : i < 3
+                            ? "bg-orange-100 text-[#F97316]"
+                            : "bg-slate-100 text-slate-400"
+                      }`}
+                    >
+                      {i + 1}
+                    </span>
+                  </td>
+                  <td className="px-2 py-2.5">
+                    <span className="font-bold text-[#1A2A44] block">{r.nombre}</span>
+                    <span className="text-[10px] text-slate-400 sm:hidden">{r.equipo}</span>
+                  </td>
+                  <td className="px-2 py-2.5 text-xs text-slate-500 hidden sm:table-cell">
+                    {r.equipo}
+                  </td>
+                  <td className="px-5 py-2.5 text-right whitespace-nowrap">
+                    <span className="font-black text-[#1A2A44]">{r.valor}</span>
+                    <span className="block text-[10px] text-slate-400">{r.detalle}</span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   );
@@ -297,64 +367,74 @@ export function EstadisticasGlobalesPanel({
   ) => (
     <div className="bg-white border border-slate-200/80 rounded-2xl shadow-sm overflow-hidden">
       <h3 className="px-5 py-4 font-serif text-base font-black text-[#1A2A44] flex items-center gap-2 border-b border-slate-100">
-        <Icono className="w-5 h-5" style={{ color }} /> {titulo}
+        <Icono className="w-5 h-5 shrink-0" style={{ color }} /> {titulo}
       </h3>
       {filas.length === 0 ? (
         <p className="px-5 py-6 text-xs text-slate-400 font-semibold">
           Todavía no hay datos con este filtro.
         </p>
       ) : (
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="text-[9px] font-black uppercase tracking-widest text-slate-400 border-b border-slate-100">
-              <th className="text-left px-5 py-2 w-8">#</th>
-              <th className="text-left px-2 py-2">Equipo</th>
-              <th className="text-left px-2 py-2 hidden sm:table-cell">Club</th>
-              <th className="text-right px-5 py-2">{columna}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {filas.map((r, i) => (
-              <tr key={r.teamId} className="border-b border-slate-50 last:border-0">
-                <td className="px-5 py-2.5">
-                  <span
-                    className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-black ${
-                      i === 0
-                        ? invertido
-                          ? "bg-emerald-500 text-white"
-                          : "bg-[#F97316] text-white"
-                        : i < 3
-                          ? invertido
-                            ? "bg-emerald-100 text-emerald-600"
-                            : "bg-orange-100 text-[#F97316]"
-                          : "bg-slate-100 text-slate-400"
-                    }`}
-                  >
-                    {i + 1}
-                  </span>
-                </td>
-                <td className="px-2 py-2.5 font-bold text-[#1A2A44]">{r.equipo}</td>
-                <td className="px-2 py-2.5 text-xs text-slate-500 hidden sm:table-cell">
-                  {r.club}
-                </td>
-                <td className="px-5 py-2.5 text-right">
-                  <span className="font-black text-[#1A2A44]">{r.valor}</span>
-                  <span className="block text-[10px] text-slate-400">{r.detalle}</span>
-                </td>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-[9px] font-black uppercase tracking-widest text-slate-400 border-b border-slate-100">
+                <th className="text-left px-5 py-2 w-8">#</th>
+                <th className="text-left px-2 py-2">Equipo</th>
+                <th className="text-left px-2 py-2 hidden sm:table-cell">Club</th>
+                <th className="text-right px-5 py-2">{columna}</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {filas.map((r, i) => (
+                <tr key={r.teamId} className="border-b border-slate-50 last:border-0">
+                  <td className="px-5 py-2.5">
+                    <span
+                      className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-black ${
+                        i === 0
+                          ? invertido
+                            ? "bg-emerald-500 text-white"
+                            : "bg-[#F97316] text-white"
+                          : i < 3
+                            ? invertido
+                              ? "bg-emerald-100 text-emerald-600"
+                              : "bg-orange-100 text-[#F97316]"
+                            : "bg-slate-100 text-slate-400"
+                      }`}
+                    >
+                      {i + 1}
+                    </span>
+                  </td>
+                  <td className="px-2 py-2.5">
+                    <span className="font-bold text-[#1A2A44] block">{r.equipo}</span>
+                    <span className="text-[10px] text-slate-400 sm:hidden">{r.club}</span>
+                  </td>
+                  <td className="px-2 py-2.5 text-xs text-slate-500 hidden sm:table-cell">
+                    {r.club}
+                  </td>
+                  <td className="px-5 py-2.5 text-right whitespace-nowrap">
+                    <span className="font-black text-[#1A2A44]">{r.valor}</span>
+                    <span className="block text-[10px] text-slate-400">{r.detalle}</span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   );
+
+  const etiquetaRama = (rama: string | null | undefined) => {
+    if (!rama) return "";
+    return ETIQUETA_RAMA[rama as RamaCompetencia] ?? rama;
+  };
 
   return (
     <div className="flex flex-col gap-6">
       {/* Filtros + exportar */}
       <div className="flex flex-wrap items-center gap-3">
-        <div className="flex items-center gap-2 bg-white border border-slate-200/80 rounded-xl px-3 py-2 shadow-sm">
-          <Filter className="w-4 h-4 text-slate-400" />
+        <div className="flex flex-wrap items-center gap-2 bg-white border border-slate-200/80 rounded-xl px-3 py-2 shadow-sm max-w-full">
+          <Filter className="w-4 h-4 text-slate-400 shrink-0" />
           <select
             value={temporada}
             onChange={(e) => cambiarTemporada(e.target.value)}
@@ -367,17 +447,18 @@ export function EstadisticasGlobalesPanel({
               </option>
             ))}
           </select>
-          <span className="w-px h-4 bg-slate-200" />
+          <span className="w-px h-4 bg-slate-200 hidden sm:inline-block" />
           <select
             value={competitionId}
             onChange={(e) => cambiarTorneo(e.target.value)}
-            className="text-xs font-bold text-[#1A2A44] bg-transparent focus:outline-none max-w-[180px] sm:max-w-none"
+            className="text-xs font-bold text-[#1A2A44] bg-transparent focus:outline-none max-w-[200px] sm:max-w-none"
           >
             <option value="">Todos los torneos</option>
             {filtros.torneos.map((t) => (
               <option key={t.id} value={t.id}>
                 {t.nombre}
-                {t.categoria ? ` · ${t.categoria}` : ""} ({t.temporada})
+                {t.categoria ? ` · ${t.categoria}` : ""}
+                {t.rama ? ` · ${etiquetaRama(t.rama)}` : ""} ({t.temporada})
               </option>
             ))}
           </select>
@@ -400,26 +481,52 @@ export function EstadisticasGlobalesPanel({
 
       {error && (
         <div className="flex items-center gap-2 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl px-4 py-3 text-xs font-bold">
-          <CircleAlert className="w-4 h-4" /> {error}
+          <CircleAlert className="w-4 h-4 shrink-0" /> {error}
         </div>
       )}
 
-      {/* KPIs */}
+      {/* KPIs Voleibol FVF */}
       <div
         className={`grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3 transition-opacity ${cargando ? "opacity-50" : ""}`}
       >
-        {tarjetaKpi("Jugadores", String(kpis.jugadores), "activos en la liga", Users, "#2563EB")}
+        {tarjetaKpi(
+          "Jugadores",
+          String(kpis.jugadores),
+          "activos en la federación",
+          Users,
+          "#2563EB"
+        )}
         {tarjetaKpi("Clubes", String(kpis.clubes), "habilitados", Store, "#0F766E")}
         {tarjetaKpi(
           "Partidos",
           String(kpis.partidosJugados),
-          "con resultado confirmado",
+          `${kpis.setsJugados} sets disputados`,
           Trophy,
           "#7C3AED"
         )}
-        {tarjetaKpi("Goles", String(kpis.goles), "en partidos jugados", TrendingUp, "#F97316")}
-        {tarjetaKpi("Amarillas", String(kpis.amarillas), "tarjetas", CircleAlert, "#EAB308")}
-        {tarjetaKpi("Rojas", String(kpis.rojas), "tarjetas", CircleAlert, "#DC2626")}
+        {tarjetaKpi(
+          "Puntos",
+          String(kpis.puntosAnotados),
+          hayFundamentos
+            ? `${kpis.remates} Rem · ${kpis.bloqueos} Bloq · ${kpis.aces} Ace`
+            : "tantos registrados",
+          TrendingUp,
+          "#F97316"
+        )}
+        {tarjetaKpi(
+          "Advertencias",
+          String(kpis.advertencias),
+          "sanción FIVB (amarilla)",
+          CircleAlert,
+          "#EAB308"
+        )}
+        {tarjetaKpi(
+          "Castigos / Expuls.",
+          String(kpis.castigos + kpis.expulsionesSet + kpis.descalificaciones),
+          `${kpis.castigos} Cast · ${kpis.expulsionesSet} Exp · ${kpis.descalificaciones} Desc`,
+          CircleAlert,
+          "#DC2626"
+        )}
         {tarjetaKpi(
           "Planillas",
           String(kpis.planillasAprobadas),
@@ -442,66 +549,117 @@ export function EstadisticasGlobalesPanel({
           <TrendingUp className="w-5 h-5 text-[#F97316]" /> Evolución — últimos 6 meses
         </h3>
         <div className="grid grid-cols-6 gap-2">
-          {datos.evolucion.map((p) => (
-            <div key={p.mes} className="flex flex-col items-center gap-1">
-              <div className="flex items-end gap-1 h-28 w-full justify-center">
-                <div
-                  className="w-3 sm:w-5 bg-[#1A2A44]/85 rounded-t min-h-[2px]"
-                  style={{ height: `${(p.partidos / maxPartidos) * 100}%` }}
-                  title={`${p.partidos} partidos`}
-                />
-                <div
-                  className="w-3 sm:w-5 bg-[#F97316]/85 rounded-t min-h-[2px]"
-                  style={{ height: `${(p.goles / maxGoles) * 100}%` }}
-                  title={`${p.goles} goles`}
-                />
+          {datos.evolucion.map((p) => {
+            const valSec = usaSetsEnGrafico ? p.sets : p.puntos;
+            return (
+              <div key={p.mes} className="flex flex-col items-center gap-1 min-w-0">
+                <div className="flex items-end gap-1 h-28 w-full justify-center">
+                  <div
+                    className="w-3 sm:w-5 bg-[#1A2A44]/85 rounded-t min-h-[2px]"
+                    style={{ height: `${(p.partidos / maxPartidos) * 100}%` }}
+                    title={`${p.partidos} partidos`}
+                  />
+                  <div
+                    className="w-3 sm:w-5 bg-[#F97316]/85 rounded-t min-h-[2px]"
+                    style={{ height: `${(valSec / maxSecundario) * 100}%` }}
+                    title={`${p.sets} sets · ${p.puntos} puntos`}
+                  />
+                </div>
+                <span className="text-[10px] font-bold text-slate-400 capitalize">{p.etiqueta}</span>
+                <span className="text-[9px] font-black text-slate-500 text-center">
+                  {p.partidos} PJ · {usaSetsEnGrafico ? `${p.sets} S` : `${p.puntos} Pts`}
+                </span>
               </div>
-              <span className="text-[10px] font-bold text-slate-400 capitalize">{p.etiqueta}</span>
-              <span className="text-[9px] font-black text-slate-500">
-                {p.partidos} PJ · {p.goles} G
-              </span>
-            </div>
-          ))}
+            );
+          })}
         </div>
-        <div className="flex items-center gap-4 mt-3 justify-center">
+        <div className="flex flex-wrap items-center gap-4 mt-3 justify-center">
           <span className="flex items-center gap-1.5 text-[10px] font-bold text-slate-400">
             <span className="w-2.5 h-2.5 rounded-sm bg-[#1A2A44]/85" /> Partidos jugados
           </span>
           <span className="flex items-center gap-1.5 text-[10px] font-bold text-slate-400">
-            <span className="w-2.5 h-2.5 rounded-sm bg-[#F97316]/85" /> Goles
+            <span className="w-2.5 h-2.5 rounded-sm bg-[#F97316]/85" />{" "}
+            {usaSetsEnGrafico ? "Sets disputados" : "Puntos anotados"}
           </span>
         </div>
       </div>
 
-      {/* Rankings de jugadores */}
+      {/* Rankings principales de jugadores */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {tablaJugadores("Goleadores", Trophy, "#F97316", datos.goleadores, "Goles")}
         {tablaJugadores(
-          "Disciplina (jugadores)",
+          "Máximos Anotadores",
+          Trophy,
+          "#F97316",
+          datos.maximosAnotadores,
+          "Puntos"
+        )}
+        {tablaJugadores(
+          "Sanciones FIVB (Jugadores)",
           Shield,
           "#DC2626",
-          datos.disciplinaJugadores,
-          "Puntos"
+          datos.sancionesJugadores,
+          "Índice FIVB"
         )}
       </div>
 
-      {/* Rankings de clubes */}
+      {/* Especialistas por Fundamento de Voleibol */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        {tablaClubes("Clubes goleadores", Medal, "#F97316", datos.clubesGoleadores, "GF")}
+        {tablaJugadores(
+          "Mejores Rematadores",
+          Flame,
+          "#059669",
+          datos.mejoresRematadores,
+          "Remates",
+          "Sin remates cargados todavía en este filtro."
+        )}
+        {tablaJugadores(
+          "Mejores Bloqueadores",
+          Target,
+          "#2563EB",
+          datos.mejoresBloqueadores,
+          "Bloqueos",
+          "Sin bloqueos cargados todavía en este filtro."
+        )}
+        {tablaJugadores(
+          "Mejores Sacadores (Aces)",
+          Zap,
+          "#F97316",
+          datos.mejoresSacadores,
+          "Aces",
+          "Sin saques ace cargados todavía en este filtro."
+        )}
+      </div>
+
+      {/* Rankings de equipos */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         {tablaClubes(
-          "Fair play",
+          "Equipos más efectivos (Sets / Puntos)",
+          Medal,
+          "#F97316",
+          datos.equiposMasEfectivos,
+          "PTS"
+        )}
+        {tablaClubes(
+          "Fair Play FIVB",
           ShieldCheck,
           "#059669",
           datos.clubesFairPlay,
-          "Pts disciplina",
+          "Índice FIVB",
           true
         )}
-        {tablaClubes("Fichas por club", Shield, "#DC2626", datos.clubesFichas, "Tarjetas")}
+        {tablaClubes(
+          "Sanciones FIVB por Equipo",
+          Shield,
+          "#DC2626",
+          datos.sancionesEquipos,
+          "Sanciones"
+        )}
       </div>
 
       <p className="text-[10px] text-slate-400 text-center pb-2">
-        Fair play: 1 punto por amarilla y 2 por roja, por partido jugado (mínimo 3 partidos).
-        Menos puntos = mejor conducta.
+        Fair Play FIVB: 1 pt Advertencia · 2 pts Castigo · 3 pts Expulsión de set · 4 pts
+        Descalificación, por partido jugado (mínimo 3 partidos). Menos puntos = mejor conducta.
+        Por política de privacidad FVF, los errores individuales no se exponen en rankings globales.
       </p>
     </div>
   );

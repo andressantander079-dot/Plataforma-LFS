@@ -4,45 +4,49 @@ import { useState, useTransition } from "react";
 import { PlusCircle, Loader2, AlertCircle, CheckCircle2 } from "lucide-react";
 import { registrarGasto } from "@/lib/actions/tesoreria.actions";
 import { CATEGORIA_GASTO_UI, CATEGORIAS_GASTO } from "@/lib/core/tesoreria/money";
+import { InputPesosAr } from "./InputPesosAr";
 
 /**
- * Formulario para que la tesorería registre un gasto de la liga.
- * Si la categoría es "devoluciones", obliga a elegir el club que recibió
- * la devolución (queda trazado para el contador).
+ * Formulario para que la tesorería registre un gasto de la FVF (en pesos argentinos).
+ * Si la categoría es "devoluciones", obliga a elegir el club que recibió la devolución.
  */
 export function FormularioGasto({
   clubes,
+  abiertoInicial = false,
+  onExito,
 }: {
   clubes: { id: string; nombre: string }[];
+  abiertoInicial?: boolean;
+  onExito?: () => void;
 }) {
-  const [abierto, setAbierto] = useState(false);
+  const [abierto, setAbierto] = useState(abiertoInicial);
   const [esDevolucion, setEsDevolucion] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [ok, setOk] = useState(false);
   const [pendiente, startTransition] = useTransition();
 
   const CLASE_INPUT =
-    "rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#F97316]/60";
+    "min-h-[44px] rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#F97316]/60";
   const CLASE_LABEL = "flex flex-col gap-1.5 text-xs font-bold text-[#1A2A44]";
 
   const hoy = new Date().toISOString().slice(0, 10);
 
   if (!abierto) {
     return (
-      <div className="flex flex-col items-start gap-2">
+      <div className="flex flex-col items-start gap-1.5">
         <button
           type="button"
           onClick={() => {
             setAbierto(true);
             setOk(false);
           }}
-          className="px-4 py-2.5 rounded-xl bg-[#F97316] text-white text-xs font-bold hover:bg-[#F97316]/90 transition shadow-md flex items-center gap-1.5"
+          className="min-h-[44px] px-4 py-2.5 rounded-xl bg-rose-600 text-white text-xs font-black hover:bg-rose-700 transition shadow-sm flex items-center gap-1.5 cursor-pointer"
         >
           <PlusCircle className="w-4 h-4" /> Registrar gasto
         </button>
         {ok && (
-          <p className="text-xs font-semibold text-green-700 flex items-center gap-1.5">
-            <CheckCircle2 className="w-4 h-4" /> Gasto registrado correctamente.
+          <p className="text-xs font-semibold text-emerald-700 flex items-center gap-1.5">
+            <CheckCircle2 className="w-4 h-4" /> Gasto registrado en caja.
           </p>
         )}
       </div>
@@ -61,11 +65,21 @@ export function FormularioGasto({
             setOk(true);
             setAbierto(false);
             setEsDevolucion(false);
+            onExito?.();
           }
         });
       }}
-      className="bg-slate-50 border border-slate-200 rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-2 gap-3"
+      className="bg-rose-50/40 border border-rose-200 rounded-2xl p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 gap-3.5"
     >
+      <div className="sm:col-span-2 flex items-center justify-between border-b border-rose-200/70 pb-2">
+        <p className="font-serif text-base font-black text-[#1A2A44]">
+          Registrar egreso / gasto de la Federación
+        </p>
+        <span className="text-[10px] font-bold uppercase tracking-wider text-rose-600">
+          Resta del saldo de caja
+        </span>
+      </div>
+
       <label className={CLASE_LABEL}>
         Categoría
         <select
@@ -92,14 +106,14 @@ export function FormularioGasto({
         <input
           name="concepto"
           required
-          placeholder="Ej: Alquiler cancha UOM — fecha 6 del Apertura"
+          placeholder="Ej: Alquiler gimnasio Polivalente — Fecha 4 Apertura"
           className={CLASE_INPUT}
         />
       </label>
 
       <label className={CLASE_LABEL}>
-        Monto ($)
-        <input name="monto" type="number" min={1} step="0.01" required className={CLASE_INPUT} />
+        Monto en pesos argentinos ($)
+        <InputPesosAr name="monto" min={1} required placeholder="Ej: 150.000" />
       </label>
 
       {esDevolucion && (
@@ -117,7 +131,7 @@ export function FormularioGasto({
       )}
 
       <label className={`${CLASE_LABEL} sm:col-span-2`}>
-        Comprobante (foto o PDF, opcional — máx. 5 MB)
+        Comprobante / Factura (foto o PDF, opcional — máx. 5 MB)
         <input
           name="comprobante"
           type="file"
@@ -128,23 +142,23 @@ export function FormularioGasto({
 
       {error && (
         <p className="sm:col-span-2 text-xs font-semibold text-red-600 flex items-center gap-1.5">
-          <AlertCircle className="w-4 h-4" /> {error}
+          <AlertCircle className="w-4 h-4 shrink-0" /> {error}
         </p>
       )}
 
-      <div className="sm:col-span-2 flex gap-2">
+      <div className="sm:col-span-2 flex flex-col sm:flex-row gap-2 pt-1">
         <button
           type="submit"
           disabled={pendiente}
-          className="px-5 py-2.5 rounded-xl bg-[#F97316] text-white text-xs font-bold hover:bg-[#F97316]/90 transition disabled:opacity-50 flex items-center gap-1.5"
+          className="min-h-[44px] px-5 py-2.5 rounded-xl bg-rose-600 text-white text-xs font-black hover:bg-rose-700 transition disabled:opacity-50 flex items-center justify-center gap-1.5 cursor-pointer"
         >
           {pendiente && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-          Guardar gasto
+          Guardar gasto en caja
         </button>
         <button
           type="button"
           onClick={() => setAbierto(false)}
-          className="px-4 py-2.5 rounded-xl border border-slate-300 text-xs font-bold text-slate-600 hover:border-slate-400 transition"
+          className="min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-600 hover:border-slate-400 transition cursor-pointer"
         >
           Cancelar
         </button>
