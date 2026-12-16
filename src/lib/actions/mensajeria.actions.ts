@@ -720,7 +720,7 @@ export async function enviarMensaje(formData: FormData) {
     attachment_type = archivo.type;
   }
 
-  let { data: mensaje, error: errorMensaje } = await supabase
+  const { data: mensajeInicial, error: errorMensaje } = await supabase
     .from("messages")
     .insert({
       conversation_id: conversacionId,
@@ -732,6 +732,7 @@ export async function enviarMensaje(formData: FormData) {
     })
     .select(SELECT_MENSAJE)
     .single();
+  let mensaje = mensajeInicial;
 
   if (errorMensaje) {
     const admin = createLfsAdminClient();
@@ -847,7 +848,7 @@ async function despacharComunicadoInterno(params: {
           ? await obtenerOCrearConversacion(destino.id)
           : await obtenerOCrearConversacionArbitro(destino.id);
 
-      let { error } = await supabase.from("messages").insert({
+      const { error } = await supabase.from("messages").insert({
         conversation_id: conversacion.id,
         sender_id: senderId,
         body: cuerpoHtml,
@@ -1726,7 +1727,7 @@ export async function enviarMensajeClub(formData: FormData) {
     ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
   };
 
-  let { data: mensaje, error: errorMensaje } = await supabase
+  const { data: mensajeInicial, error: errorMensaje } = await supabase
     .from("messages")
     .insert({
       conversation_id: conversacion.id,
@@ -1739,6 +1740,7 @@ export async function enviarMensajeClub(formData: FormData) {
     })
     .select(SELECT_MENSAJE)
     .single();
+  let mensaje = mensajeInicial;
 
   if (errorMensaje) {
     const admin = createLfsAdminClient();
@@ -1893,7 +1895,7 @@ export async function guardarBorradorClub(input: {
  */
 export async function obtenerBorradoresClub(): Promise<BorradorComunicado[]> {
   try {
-    const { supabase, user } = await obtenerClubUsuario();
+    const { user } = await obtenerClubUsuario();
 
     const admin = createLfsAdminClient();
     const { data, error } = await admin

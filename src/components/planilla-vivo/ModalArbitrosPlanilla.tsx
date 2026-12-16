@@ -11,7 +11,7 @@ import {
   Lock,
   Search,
   ShieldCheck,
-  Sparkles,
+  PenLine,
   UserCheck,
   Users,
   X,
@@ -172,7 +172,7 @@ function SelectorArbitroCampo({
               </>
             ) : (
               <>
-                <Sparkles className="w-3 h-3 text-[#F97316]" /> Carga manual
+                <PenLine className="w-3 h-3 text-[#F97316]" /> Carga manual
               </>
             )}
           </span>
@@ -328,38 +328,54 @@ export function ModalArbitrosPlanilla({
   const [planilleroNombre, setPlanilleroNombre] = useState("");
   const [campoActivo, setCampoActivo] = useState<CampoActivo>(null);
   const [errorPrincipal, setErrorPrincipal] = useState<string | null>(null);
+  const [prevSync, setPrevSync] = useState({
+    abierto,
+    arbitroPrincipalId: inicial.arbitroPrincipalId,
+    arbitroPrincipalNombre: inicial.arbitroPrincipalNombre,
+    segundoArbitroNombre: inicial.segundoArbitroNombre,
+    planilleroNombre: inicial.planilleroNombre,
+    arbitrosDisponibles,
+  });
 
-  // Sincronizar valores iniciales cada vez que el modal se abre
-  useEffect(() => {
-    if (!abierto) return;
-
-    const matchPorId = inicial.arbitroPrincipalId
-      ? arbitrosDisponibles.find((a) => a.id === inicial.arbitroPrincipalId) ?? null
-      : null;
-
-    const nombreInicial = (inicial.arbitroPrincipalNombre ?? matchPorId?.nombre ?? "").trim();
-
-    const matchPorNombre =
-      !matchPorId && nombreInicial
-        ? arbitrosDisponibles.find(
-            (a) => normalizarTexto(a.nombre) === normalizarTexto(nombreInicial)
-          ) ?? null
+  // Sincronizar valores iniciales cada vez que el modal se abre sin efecto en cascada
+  if (
+    prevSync.abierto !== abierto ||
+    prevSync.arbitroPrincipalId !== inicial.arbitroPrincipalId ||
+    prevSync.arbitroPrincipalNombre !== inicial.arbitroPrincipalNombre ||
+    prevSync.segundoArbitroNombre !== inicial.segundoArbitroNombre ||
+    prevSync.planilleroNombre !== inicial.planilleroNombre ||
+    prevSync.arbitrosDisponibles !== arbitrosDisponibles
+  ) {
+    setPrevSync({
+      abierto,
+      arbitroPrincipalId: inicial.arbitroPrincipalId,
+      arbitroPrincipalNombre: inicial.arbitroPrincipalNombre,
+      segundoArbitroNombre: inicial.segundoArbitroNombre,
+      planilleroNombre: inicial.planilleroNombre,
+      arbitrosDisponibles,
+    });
+    if (abierto) {
+      const matchPorId = inicial.arbitroPrincipalId
+        ? arbitrosDisponibles.find((a) => a.id === inicial.arbitroPrincipalId) ?? null
         : null;
 
-    setArbitroPrincipalId(matchPorId?.id ?? matchPorNombre?.id ?? inicial.arbitroPrincipalId ?? null);
-    setArbitroPrincipalNombre(nombreInicial);
-    setSegundoArbitroNombre((inicial.segundoArbitroNombre ?? "").trim());
-    setPlanilleroNombre((inicial.planilleroNombre ?? "").trim());
-    setErrorPrincipal(null);
-    setCampoActivo(!nombreInicial && arbitrosDisponibles.length > 0 ? "principal" : null);
-  }, [
-    abierto,
-    inicial.arbitroPrincipalId,
-    inicial.arbitroPrincipalNombre,
-    inicial.segundoArbitroNombre,
-    inicial.planilleroNombre,
-    arbitrosDisponibles,
-  ]);
+      const nombreInicial = (inicial.arbitroPrincipalNombre ?? matchPorId?.nombre ?? "").trim();
+
+      const matchPorNombre =
+        !matchPorId && nombreInicial
+          ? arbitrosDisponibles.find(
+              (a) => normalizarTexto(a.nombre) === normalizarTexto(nombreInicial)
+            ) ?? null
+          : null;
+
+      setArbitroPrincipalId(matchPorId?.id ?? matchPorNombre?.id ?? inicial.arbitroPrincipalId ?? null);
+      setArbitroPrincipalNombre(nombreInicial);
+      setSegundoArbitroNombre((inicial.segundoArbitroNombre ?? "").trim());
+      setPlanilleroNombre((inicial.planilleroNombre ?? "").trim());
+      setErrorPrincipal(null);
+      setCampoActivo(!nombreInicial && arbitrosDisponibles.length > 0 ? "principal" : null);
+    }
+  }
 
   // Permitir cerrar con Escape únicamente si NO es obligatorio
   useEffect(() => {

@@ -294,7 +294,6 @@ async function slugUnico(
 ): Promise<string> {
   let candidato = base;
   let i = 2;
-  // eslint-disable-next-line no-constant-condition
   while (true) {
     let query = supabase.from("news").select("id").eq("slug", candidato);
     if (ignorarId) query = query.neq("id", ignorarId);

@@ -8,6 +8,10 @@ import {
   contarDocumentosRequeridos,
   documentosFaltantes,
   resumirPlantel,
+  puedeJugarEnPlanilla,
+  calcularResumenPagoInscripcion,
+  validarMontoAbonadoInscripcion,
+  estadoJugadorTrasSaldarCargo,
   type CategoriaConRango,
 } from "../lib/core/rules/jugadoresRules";
 import {
@@ -353,5 +357,70 @@ describe("Plantel: resumirPlantel (contadores de la pantalla del admin)", () => 
       { status: "activo", documents: { medical: "x", ddjj: "y", photo: "z" } },
     ]);
     expect(r.conDocsIncompletos).toBe(1);
+  });
+});
+
+// ============================================================================
+// Arancel, pagos en 2 cuotas y habilitación en planilla
+// ============================================================================
+
+describe("calcularResumenPagoInscripcion", () => {
+  it("marca inscripciones viejas (arancel null) como históricas sin deuda", () => {
+    const res = calcularResumenPagoInscripcion({ arancel: null, montoInformado: 0, pagadoAprobado: 0 });
+    expect(res.esInscripcionArancelada).toBe(false);
+    expect(res.estadoEconomico).toBe("historico");
+    expect(res.saldoPendiente).toBe(0);
+  });
+
+  it("calcula correctamente 2 pagos parciales (ej. 15.000 de 30.000)", () => {
+    const res = calcularResumenPagoInscripcion({
+      arancel: 30000,
+      montoInformado: 15000,
+      pagadoAprobado: 15000,
+    });
+    expect(res.esInscripcionArancelada).toBe(true);
+    expect(res.saldoInformadoEstimado).toBe(15000);
+    expect(res.saldoPendiente).toBe(15000);
+    expect(res.estadoEconomico).toBe("parcial");
+  });
+
+  it("marca saldado cuando el pago aprobado cubre el arancel", () => {
+    const res = calcularResumenPagoInscripcion({
+      arancel: 30000,
+      montoInformado: 15000,
+      pagadoAprobado: 30000,
+    });
+    expect(res.saldoPendiente).toBe(0);
+    expect(res.estadoEconomico).toBe("saldado");
+  });
+});
+
+describe("validarMontoAbonadoInscripcion", () => {
+  it("acepta pago parcial o total válido", () => {
+    expect(validarMontoAbonadoInscripcion({ arancel: 30000, montoAbonado: 15000, tieneComprobante: true }).ok).toBe(true);
+    expect(validarMontoAbonadoInscripcion({ arancel: 30000, montoAbonado: 30000, tieneComprobante: true }).ok).toBe(true);
+    expect(validarMontoAbonadoInscripcion({ arancel: 30000, montoAbonado: 0, tieneComprobante: false }).ok).toBe(true);
+  });
+
+  it("rechaza comprobante adjunto con monto 0 o superior al arancel", () => {
+    expect(validarMontoAbonadoInscripcion({ arancel: 30000, montoAbonado: 0, tieneComprobante: true }).ok).toBe(false);
+    expect(validarMontoAbonadoInscripcion({ arancel: 30000, montoAbonado: 35000, tieneComprobante: true }).ok).toBe(false);
+  });
+});
+
+describe("habilitación para partidos y transición al saldar", () => {
+  it("habilita en planilla únicamente a 'activo' y 'en_deuda'", () => {
+    expect(puedeJugarEnPlanilla("activo")).toBe(true);
+    expect(puedeJugarEnPlanilla("en_deuda")).toBe(true);
+    expect(puedeJugarEnPlanilla("pendiente")).toBe(false);
+    expect(puedeJugarEnPlanilla("denegado")).toBe(false);
+    expect(puedeJugarEnPlanilla("inactivo")).toBe(false);
+  });
+
+  it("promueve a 'activo' solo si ya estaba 'en_deuda' y saldó el total; nunca auto-habilita 'pendiente'", () => {
+    expect(estadoJugadorTrasSaldarCargo("en_deuda", 0)).toBe("activo");
+    expect(estadoJugadorTrasSaldarCargo("en_deuda", 5000)).toBeNull();
+    expect(estadoJugadorTrasSaldarCargo("pendiente", 0)).toBeNull();
+    expect(estadoJugadorTrasSaldarCargo("denegado", 0)).toBeNull();
   });
 });

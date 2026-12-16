@@ -6,7 +6,7 @@ import {
   Zap,
   Shield,
   Flame,
-  Sparkles,
+  Volleyball,
   AlertOctagon,
   X,
   ArrowLeft,
@@ -46,7 +46,7 @@ const ICONO_ORIGEN: Record<OrigenPuntoVoley, typeof Zap> = {
   saque_ace: Zap,
   bloqueo: Shield,
   remate: Flame,
-  de_juego: Sparkles,
+  de_juego: Volleyball,
   error_rival: AlertOctagon,
 };
 

@@ -12,7 +12,6 @@ import {
   Send,
   XCircle,
   Tag,
-  CheckCircle2,
 } from "lucide-react";
 import { VentanaChat, type Mensaje } from "./VentanaChat";
 import { PanelRedactarComunicado } from "./PanelRedactarComunicado";
@@ -26,7 +25,11 @@ import {
   type BorradorComunicado,
   type ComunicadoProgramado,
 } from "@/lib/actions/mensajeria.actions";
-import { PRIORIDADES_MENSAJE, textoPlanoDeHtml } from "@/lib/core/rules/mensajeriaRules";
+import {
+  PRIORIDADES_MENSAJE,
+  textoPlanoDeHtml,
+  fechaCompletaConAnioArg,
+} from "@/lib/core/rules/mensajeriaRules";
 
 /**
  * PANEL DE MENSAJERÍA OFICIAL DEL CLUB (Portal Club LFS)
@@ -48,24 +51,14 @@ interface MensajeriaClubProps {
 type PestañaClub = "chat" | "programados" | "borradores";
 
 function fechaHoraCompleta(iso: string) {
-  try {
-    return new Intl.DateTimeFormat("es-AR", {
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    }).format(new Date(iso));
-  } catch {
-    return iso;
-  }
+  return fechaCompletaConAnioArg(iso) || iso;
 }
 
 export function MensajeriaClub({
   conversacionId,
   mensajesIniciales,
   usuarioActualId,
-  clubId,
+  clubId: _clubId,
   clubNombre,
 }: MensajeriaClubProps) {
   const [pestaña, setPestaña] = useState<PestañaClub>("chat");
@@ -99,8 +92,22 @@ export function MensajeriaClub({
   }
 
   useEffect(() => {
-    cargarBorradores();
-    cargarProgramados();
+    let activo = true;
+    void Promise.all([
+      obtenerBorradoresClub(),
+      obtenerComunicadosProgramadosClub(),
+    ])
+      .then(([listaBorradores, listaProgramados]) => {
+        if (!activo) return;
+        setBorradores(listaBorradores);
+        setProgramados(listaProgramados);
+      })
+      .catch(() => {
+        // Ignorar fallos iniciales de red
+      });
+    return () => {
+      activo = false;
+    };
   }, []);
 
   function iniciarRedaccionNueva() {

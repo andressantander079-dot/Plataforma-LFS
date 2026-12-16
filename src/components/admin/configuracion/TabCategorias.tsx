@@ -9,10 +9,9 @@ import {
   Trash2,
   CheckCircle2,
   XCircle,
-  Users,
-  ShieldAlert,
 } from "lucide-react";
 import type { CategoryItem } from "@/lib/core/rules/configuracionRules";
+import { formatoPesos } from "@/lib/core/tesoreria/money";
 import { ModalCategoria } from "./ModalCategoria";
 
 interface TabCategoriasProps {
@@ -174,6 +173,7 @@ export function TabCategorias({
                 <th className="px-5 py-3.5">Categoría</th>
                 <th className="px-4 py-3.5">Jerarquía</th>
                 <th className="px-4 py-3.5">Género</th>
+                <th className="px-4 py-3.5">Inscripción Jugador</th>
                 <th className="px-4 py-3.5">Rango Año Nacimiento</th>
                 <th className="px-4 py-3.5 text-center">Estado (Soft-Deactivate)</th>
                 <th className="px-5 py-3.5 text-right">Acciones</th>
@@ -182,7 +182,7 @@ export function TabCategorias({
             <tbody className="divide-y divide-slate-100 text-xs font-medium text-[#1A2A44]">
               {filteredCategories.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="text-center py-10 text-slate-400">
+                  <td colSpan={7} className="text-center py-10 text-slate-400">
                     No se encontraron categorías con los filtros aplicados.
                   </td>
                 </tr>
@@ -221,6 +221,17 @@ export function TabCategorias({
                       >
                         {cat.gender}
                       </span>
+                    </td>
+                    <td className="px-4 py-3.5">
+                      {Number(cat.monto_inscripcion ?? 0) > 0 ? (
+                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-lg bg-orange-50 text-[#F97316] border border-orange-200 font-mono font-black text-[11px]">
+                          {formatoPesos(Number(cat.monto_inscripcion))}
+                        </span>
+                      ) : (
+                        <span className="text-slate-400 text-[11px] font-semibold">
+                          Sin arancel ($ 0)
+                        </span>
+                      )}
                     </td>
                     <td className="px-4 py-3.5">
                       {cat.anio_desde || cat.anio_hasta ? (

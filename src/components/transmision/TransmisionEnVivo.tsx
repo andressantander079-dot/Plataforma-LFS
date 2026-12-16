@@ -38,13 +38,13 @@ import {
  * - Mobile-first (< lg): Tablero + Reacciones + Punto a Punto arriba,
  *   Planteles abajo con selector rápido de 2 pestañas (Local / Visitante).
  * - Tarjeta animada del jugador con papelitos en los colores del club
- *   a ambos costados durante exactamente 2,5 segundos (2500ms) en cada evento nuevo.
+ *   a ambos costados durante exactamente 1 segundo (1000ms) en cada evento nuevo.
  * - Privacidad blindada en Error rival (jamás muestra foto, nombre ni dorsal del rival).
  * - Franja de Sponsors Oficiales FVF al pie.
  */
 
 const EMOJIS_REACCION = ["🏐", "🔥", "👏", "💥", "❤️"] as const;
-const DURACION_TARJETA_MS = 2500;
+const DURACION_TARJETA_MS = 1000;
 const LOGO_FVF_FALLBACK = "/logo-fvf.png";
 
 const SPONSORS_FALLBACK: SponsorTransmision[] = [
@@ -492,10 +492,11 @@ function PanelPlantel({
               </div>
 
               <span
-                className={`shrink-0 font-mono text-[11px] font-black px-2 py-0.5 rounded-full tabular-nums border ${j.puntos > 0
-                  ? "bg-[#F97316]/25 text-orange-200 border-[#F97316]/50"
-                  : "bg-white/5 text-slate-500 border-white/10"
-                  }`}
+                className={`shrink-0 font-mono text-[11px] font-black px-2 py-0.5 rounded-full tabular-nums border ${
+                  j.puntos > 0
+                    ? "bg-[#F97316]/25 text-orange-200 border-[#F97316]/50"
+                    : "bg-white/5 text-slate-500 border-white/10"
+                }`}
                 title={`${j.puntos} ${j.puntos === 1 ? "punto" : "puntos"} en el partido`}
               >
                 {j.puntos}p
@@ -678,7 +679,7 @@ export function TransmisionEnVivo({
 
   const procesarActualizacion = useCallback(
     (nuevaData: DatosTransmisionPublica) => {
-      // 1) Detectar eventos NUEVOS en vivo -> Tarjeta animada exacta de 2500ms + papelitos en colores del club
+      // 1) Detectar eventos NUEVOS en vivo -> Tarjeta animada exacta de 1000ms + papelitos en colores del club
       const nuevos: EventoPublicoTransmision[] = [];
       for (const e of nuevaData.eventos) {
         if (eventosVistosRef.current.has(e.id)) continue;
@@ -989,7 +990,7 @@ export function TransmisionEnVivo({
 
   return (
     <div className="min-h-screen bg-[#0d1526] text-white relative overflow-x-clip">
-      {/* OVERLAY TARJETA ANIMADA DEL JUGADOR + PAPELITOS EN COLORES DEL CLUB (EXACTAMENTE 2500ms) */}
+      {/* OVERLAY TARJETA ANIMADA DEL JUGADOR + PAPELITOS EN COLORES DEL CLUB (EXACTAMENTE 1000ms) */}
       <div className="fixed inset-0 z-50 pointer-events-none overflow-hidden flex items-start justify-center pt-20 sm:pt-28 px-4">
         <AnimatePresence>
           {tarjetaActiva && (
@@ -1017,12 +1018,13 @@ export function TransmisionEnVivo({
                   }}
                   exit={{ opacity: 0 }}
                   transition={{
-                    duration: 2.3,
+                    duration: 0.92,
                     delay: p.delay,
                     ease: "easeOut",
                   }}
-                  className={`absolute pointer-events-none shadow-sm ${p.esCirculo ? "rounded-full" : "rounded-[2px]"
-                    }`}
+                  className={`absolute pointer-events-none shadow-sm ${
+                    p.esCirculo ? "rounded-full" : "rounded-[2px]"
+                  }`}
                   style={{
                     top: `${p.topPct}%`,
                     left: p.lado === "izq" ? 0 : undefined,
@@ -1209,8 +1211,9 @@ export function TransmisionEnVivo({
                 </span>
               )}
               <span
-                className={`font-black text-xs sm:text-sm uppercase tracking-widest ${finalizado ? "text-slate-300" : "text-red-400"
-                  }`}
+                className={`font-black text-xs sm:text-sm uppercase tracking-widest ${
+                  finalizado ? "text-slate-300" : "text-red-400"
+                }`}
               >
                 {finalizado ? "Finalizado" : "En vivo"}
               </span>
@@ -1222,8 +1225,9 @@ export function TransmisionEnVivo({
                   title="Actualizar marcador ahora"
                 >
                   <RefreshCw
-                    className={`w-3.5 h-3.5 ${sincronizando ? "animate-spin text-[#F97316]" : ""
-                      }`}
+                    className={`w-3.5 h-3.5 ${
+                      sincronizando ? "animate-spin text-[#F97316]" : ""
+                    }`}
                   />
                   <span className="hidden sm:inline">Tiempo real</span>
                 </button>
@@ -1325,10 +1329,11 @@ export function TransmisionEnVivo({
                 {/* CENTRO: TANTEADOR DEL SET ACTUAL + MARCADOR DE SETS */}
                 <div className="text-center flex flex-col items-center gap-1.5 px-1 sm:px-3">
                   <span
-                    className={`text-[10px] font-black uppercase tracking-widest px-2.5 py-0.5 rounded-full ${finalizado
-                      ? "bg-slate-500/30 text-slate-200"
-                      : "bg-red-500/20 text-red-300 border border-red-400/30"
-                      }`}
+                    className={`text-[10px] font-black uppercase tracking-widest px-2.5 py-0.5 rounded-full ${
+                      finalizado
+                        ? "bg-slate-500/30 text-slate-200"
+                        : "bg-red-500/20 text-red-300 border border-red-400/30"
+                    }`}
                   >
                     {finalizado
                       ? "Resultado Final"
@@ -1420,14 +1425,16 @@ export function TransmisionEnVivo({
                       return (
                         <div
                           key={s.numero}
-                          className={`flex items-center gap-2 rounded-xl px-3 py-1.5 border text-xs font-mono ${enJuego
-                            ? "bg-[#F97316]/15 border-[#F97316]/60 text-white shadow"
-                            : "bg-black/30 border-white/10 text-slate-300"
-                            }`}
+                          className={`flex items-center gap-2 rounded-xl px-3 py-1.5 border text-xs font-mono ${
+                            enJuego
+                              ? "bg-[#F97316]/15 border-[#F97316]/60 text-white shadow"
+                              : "bg-black/30 border-white/10 text-slate-300"
+                          }`}
                         >
                           <span
-                            className={`text-[10px] font-sans font-black uppercase ${enJuego ? "text-[#F97316]" : "text-slate-400"
-                              }`}
+                            className={`text-[10px] font-sans font-black uppercase ${
+                              enJuego ? "text-[#F97316]" : "text-slate-400"
+                            }`}
                           >
                             S{s.numero}
                           </span>
@@ -1597,8 +1604,9 @@ export function TransmisionEnVivo({
                           ) : e.tipo === "sustitucion" || e.tipo === "cambio" ? (
                             <p className="text-xs sm:text-sm font-semibold text-slate-200 mt-1 break-words">
                               {e.jugador
-                                ? `Entra ${e.jugador}${e.relacionado ? ` por ${e.relacionado}` : ""
-                                }`
+                                ? `Entra ${e.jugador}${
+                                    e.relacionado ? ` por ${e.relacionado}` : ""
+                                  }`
                                 : `Cambio en ${equipo}`}
                             </p>
                           ) : e.jugador ? (
@@ -1636,16 +1644,17 @@ export function TransmisionEnVivo({
                 <button
                   type="button"
                   onClick={() => setTabPlantelMovil("local")}
-                  className={`min-h-[44px] rounded-xl px-3 py-2 text-xs font-black transition-all flex items-center justify-center gap-2 min-w-0 ${tabPlantelMovil === "local"
-                    ? "text-white shadow-md border"
-                    : "text-slate-300 hover:text-white border border-transparent"
-                    }`}
+                  className={`min-h-[44px] rounded-xl px-3 py-2 text-xs font-black transition-all flex items-center justify-center gap-2 min-w-0 ${
+                    tabPlantelMovil === "local"
+                      ? "text-white shadow-md border"
+                      : "text-slate-300 hover:text-white border border-transparent"
+                  }`}
                   style={
                     tabPlantelMovil === "local"
                       ? {
-                        backgroundColor: colorLocal,
-                        borderColor: colorLocalSec,
-                      }
+                          backgroundColor: colorLocal,
+                          borderColor: colorLocalSec,
+                        }
                       : undefined
                   }
                 >
@@ -1659,16 +1668,17 @@ export function TransmisionEnVivo({
                 <button
                   type="button"
                   onClick={() => setTabPlantelMovil("visitante")}
-                  className={`min-h-[44px] rounded-xl px-3 py-2 text-xs font-black transition-all flex items-center justify-center gap-2 min-w-0 ${tabPlantelMovil === "visitante"
-                    ? "text-white shadow-md border"
-                    : "text-slate-300 hover:text-white border border-transparent"
-                    }`}
+                  className={`min-h-[44px] rounded-xl px-3 py-2 text-xs font-black transition-all flex items-center justify-center gap-2 min-w-0 ${
+                    tabPlantelMovil === "visitante"
+                      ? "text-white shadow-md border"
+                      : "text-slate-300 hover:text-white border border-transparent"
+                  }`}
                   style={
                     tabPlantelMovil === "visitante"
                       ? {
-                        backgroundColor: colorVisitante,
-                        borderColor: colorVisitanteSec,
-                      }
+                          backgroundColor: colorVisitante,
+                          borderColor: colorVisitanteSec,
+                        }
                       : undefined
                   }
                 >

@@ -23,18 +23,23 @@ export function ModalCancha({
   onGuardar,
   onCerrar,
 }: ModalCanchaProps) {
-  const [name, setName] = useState("");
-  const [address, setAddress] = useState("");
-  const [capacity, setCapacity] = useState<number>(500);
-  const [surface, setSurface] = useState<"parquet" | "sintetico" | "cemento" | "baldosa">("parquet");
-  const [isActive, setIsActive] = useState(true);
+  const [name, setName] = useState(canchaAEditar?.name ?? "");
+  const [address, setAddress] = useState(canchaAEditar?.address ?? "");
+  const [capacity, setCapacity] = useState<number>(canchaAEditar?.capacity ?? 500);
+  const [surface, setSurface] = useState<"parquet" | "sintetico" | "cemento" | "baldosa">(
+    canchaAEditar?.surface ?? "parquet"
+  );
+  const [isActive, setIsActive] = useState(canchaAEditar?.is_active ?? true);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const firstInputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
+  const syncKey = `${isOpen ? 1 : 0}:${canchaAEditar?.id ?? ""}`;
+  const [prevSyncKey, setPrevSyncKey] = useState(syncKey);
+  if (prevSyncKey !== syncKey) {
+    setPrevSyncKey(syncKey);
     if (canchaAEditar) {
       setName(canchaAEditar.name);
       setAddress(canchaAEditar.address || "");
@@ -49,7 +54,7 @@ export function ModalCancha({
       setIsActive(true);
     }
     setErrorMsg(null);
-  }, [canchaAEditar, isOpen]);
+  }
 
   useEffect(() => {
     if (isOpen) {

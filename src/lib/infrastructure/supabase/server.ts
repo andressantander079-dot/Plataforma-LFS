@@ -28,14 +28,14 @@ export async function createLfsServerClient() {
         set(name: string, value: string, options) {
           try {
             cookieStore.set({ name, value, ...options });
-          } catch (error) {
+          } catch {
             // Silenciar errores cuando se llama en Server Components de solo lectura
           }
         },
         remove(name: string, options) {
           try {
             cookieStore.set({ name, value: "", ...options });
-          } catch (error) {
+          } catch {
             // Silenciar errores cuando se llama en Server Components de solo lectura
           }
         },

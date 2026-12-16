@@ -469,3 +469,127 @@ export function validarFechaProgramada(
   }
   return { ok: true, fecha };
 }
+
+// ---------------------------------------------------------------------------
+// 7. FORMATEO DETERMINISTA DE FECHAS (EVITA HYDRATION MISMATCH SSR/CLIENTE)
+// ---------------------------------------------------------------------------
+
+const MESES_LARGO_AR = [
+  "enero",
+  "febrero",
+  "marzo",
+  "abril",
+  "mayo",
+  "junio",
+  "julio",
+  "agosto",
+  "septiembre",
+  "octubre",
+  "noviembre",
+  "diciembre",
+] as const;
+
+const MESES_CORTO_AR = [
+  "ene",
+  "feb",
+  "mar",
+  "abr",
+  "may",
+  "jun",
+  "jul",
+  "ago",
+  "sep",
+  "oct",
+  "nov",
+  "dic",
+] as const;
+
+const ZONA_HORARIA_ARG = "America/Argentina/Buenos_Aires";
+
+export interface PartesFechaArg {
+  year: string;
+  monthStr: string;
+  dayStr: string;
+  month: number;
+  day: number;
+  mesNombre: string;
+  mesCorto: string;
+  hour: string;
+  minute: string;
+  claveDia: string;
+}
+
+/**
+ * Extrae partes en huso horario argentino mediante `en-CA` + `formatToParts`,
+ * evitando diferencias de ICU entre Node.js (SSR) y navegadores (Hydration).
+ */
+export function partesFechaArg(valor: string | Date): PartesFechaArg | null {
+  const fecha = valor instanceof Date ? valor : new Date(valor);
+  if (Number.isNaN(fecha.getTime())) return null;
+
+  const partes = new Intl.DateTimeFormat("en-CA", {
+    timeZone: ZONA_HORARIA_ARG,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(fecha);
+
+  const get = (tipo: Intl.DateTimeFormatPartTypes) =>
+    partes.find((p) => p.type === tipo)?.value ?? "";
+  const year = get("year");
+  const monthStr = get("month");
+  const dayStr = get("day");
+  const month = Number(monthStr);
+  const day = Number(dayStr);
+  const rawHour = get("hour");
+  const hour = rawHour === "24" ? "00" : rawHour;
+  const minute = get("minute");
+
+  return {
+    year,
+    monthStr,
+    dayStr,
+    month,
+    day,
+    mesNombre: MESES_LARGO_AR[month - 1] ?? "",
+    mesCorto: MESES_CORTO_AR[month - 1] ?? "",
+    hour,
+    minute,
+    claveDia: `${year}-${monthStr}-${dayStr}`,
+  };
+}
+
+export function horaCortaArg(iso: string): string {
+  const p = partesFechaArg(iso);
+  return p ? `${p.hour}:${p.minute}` : "";
+}
+
+export function fechaDiaMesArg(iso: string): string {
+  const p = partesFechaArg(iso);
+  return p ? `${p.dayStr}/${p.monthStr}` : "";
+}
+
+export function fechaCompletaSinAnioArg(iso: string): string {
+  const p = partesFechaArg(iso);
+  return p ? `${p.day} de ${p.mesNombre}, ${p.hour}:${p.minute} hs` : "";
+}
+
+export function fechaCompletaConAnioArg(iso: string): string {
+  const p = partesFechaArg(iso);
+  return p ? `${p.day} ${p.mesCorto}. ${p.year}, ${p.hour}:${p.minute} hs` : "";
+}
+
+export function etiquetaDiaChatArg(
+  iso: string,
+  hoyClave: string | null,
+  ayerClave: string | null
+): string {
+  const p = partesFechaArg(iso);
+  if (!p) return "";
+  if (hoyClave && p.claveDia === hoyClave) return "Hoy";
+  if (ayerClave && p.claveDia === ayerClave) return "Ayer";
+  return `${p.day} de ${p.mesNombre} de ${p.year}`;
+}

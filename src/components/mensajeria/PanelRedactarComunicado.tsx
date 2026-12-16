@@ -15,7 +15,7 @@ import {
   Eye,
   Save,
   CalendarClock,
-  Sparkles,
+  LayoutTemplate,
   Trash2,
   Plus,
   AlertTriangle,
@@ -51,6 +51,7 @@ import {
   formatearTamanioArchivo,
   validarFechaProgramada,
   textoPlanoDeHtml,
+  horaCortaArg,
   type PrioridadMensaje,
   type AdjuntoMetadata,
 } from "@/lib/core/rules/mensajeriaRules";
@@ -95,14 +96,7 @@ function inicialesDe(nombre: string) {
 }
 
 function horaFormateada(iso: string) {
-  try {
-    return new Intl.DateTimeFormat("es-AR", {
-      hour: "2-digit",
-      minute: "2-digit",
-    }).format(new Date(iso));
-  } catch {
-    return "";
-  }
+  return horaCortaArg(iso);
 }
 
 function manianaFechaDefault(): string {
@@ -117,7 +111,7 @@ export function PanelRedactarComunicado({
   destinatarios,
   borradorInicial = null,
   modoClub = false,
-  clubNombre = "Club Afiliado",
+  clubNombre: _clubNombre = "Club Afiliado",
   onCerrar,
   onEnviado,
   onBorradorActualizado,
@@ -198,7 +192,7 @@ export function PanelRedactarComunicado({
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [exito, setExito] = useState<string | null>(null);
-  const idempotencyKeyRef = useRef<string>(
+  const [idempotencyKey] = useState<string>(() =>
     typeof crypto !== "undefined" && "randomUUID" in crypto
       ? crypto.randomUUID()
       : `msg-${Date.now()}`
@@ -208,7 +202,6 @@ export function PanelRedactarComunicado({
   useEffect(() => {
     if (!panelPlantillasAbierto) return;
     let activo = true;
-    setCargandoPlantillas(true);
     const prom = modoClub ? obtenerPlantillasClub() : obtenerPlantillasAdmin();
     prom
       .then((lista) => {
@@ -577,7 +570,7 @@ export function PanelRedactarComunicado({
     formData.set("sinRespuestas", modoClub ? "false" : String(sinRespuestas));
     formData.set("prioridad", prioridad);
     formData.set("categoria", categoria);
-    formData.set("idempotencyKey", idempotencyKeyRef.current);
+    formData.set("idempotencyKey", idempotencyKey);
     if (borradorId) formData.set("borradorId", borradorId);
     if (scheduledIso) formData.set("scheduledFor", scheduledIso);
 
@@ -666,14 +659,20 @@ export function PanelRedactarComunicado({
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
-            onClick={() => setPanelPlantillasAbierto((v) => !v)}
+            onClick={() => {
+              setPanelPlantillasAbierto((v) => {
+                const next = !v;
+                if (next) setCargandoPlantillas(true);
+                return next;
+              });
+            }}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition ${
               panelPlantillasAbierto
                 ? "bg-[#F97316] text-white"
                 : "bg-white/10 text-white hover:bg-white/20"
             }`}
           >
-            <Sparkles className="w-3.5 h-3.5" />
+            <LayoutTemplate className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Plantillas</span>
           </button>
 
@@ -742,7 +741,7 @@ export function PanelRedactarComunicado({
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div>
                 <h3 className="text-sm font-black text-[#1A2A44] uppercase tracking-wide flex items-center gap-1.5">
-                  <Sparkles className="w-4 h-4 text-[#F97316]" /> Plantillas prediseñadas
+                  <LayoutTemplate className="w-4 h-4 text-[#F97316]" /> Plantillas prediseñadas
                 </h3>
                 <p className="text-xs text-slate-500">
                   Seleccioná una plantilla para agilizar la redacción o guardá el mensaje actual como plantilla.
@@ -840,6 +839,7 @@ export function PanelRedactarComunicado({
                             type="button"
                             onClick={() => {
                               aplicarPlantilla(p);
+                              setCargandoPlantillas(true);
                               setPanelPlantillasAbierto(true);
                               setModoGuardarPlantilla(true);
                               setPlantillaEditandoId(p.id);

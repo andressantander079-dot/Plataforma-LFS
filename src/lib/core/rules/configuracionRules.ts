@@ -77,6 +77,11 @@ export const CategoryConfigSchema = z.object({
   gender: z.enum(["masculino", "femenino", "mixto"]).default("masculino"),
   anio_desde: z.number().int().min(1950).max(new Date().getFullYear()).nullable().default(null),
   anio_hasta: z.number().int().min(1950).max(new Date().getFullYear()).nullable().default(null),
+  monto_inscripcion: z
+    .number()
+    .finite("El monto debe ser un número válido.")
+    .min(0, "El monto de inscripción no puede ser negativo.")
+    .default(0),
   is_active: z.boolean().default(true),
 }).refine(
   (data) => {
@@ -141,16 +146,16 @@ export interface ConfigAuditLogItem {
 
 export const DEFAULT_IDENTITY_CONFIG: LeagueIdentityConfig = {
   name: "Federación de Voleibol Fueguina",
-  short_name: "LFS",
+  short_name: "FVF",
   season: "2026",
   slogan: "Portal Oficial de Gestión Deportiva • Ushuaia, Tierra del Fuego",
   logo_url: null,
-  address: "Gdor. Paz 742, Ushuaia, Tierra del Fuego",
+  address: "Kamshem 843, Ushuaia, Tierra del Fuego",
   phone: "+54 2901 445566",
-  email: "contacto@ligafutsalushuaia.com",
-  social_instagram: "@ligafutsalushuaia",
-  social_facebook: "Liga de Futsal Ushuaia",
-  social_youtube: "LFS Ushuaia Play",
+  email: "[EMAIL_ADDRESS]",
+  social_instagram: "@fvsf_ush",
+  social_facebook: "Federacion de Voleibol Fueguina",
+  social_youtube: "FVF Ushuaia Play",
 };
 
 export const DEFAULT_ANNOUNCEMENT_CONFIG: LeagueAnnouncementConfig = {

@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { useCallback } from "react";
 import {
   Flag,
   Printer,
@@ -103,16 +102,22 @@ export function PlanillaEnVivoPanel({ planilla }: { planilla: PlanillaEnVivo }) 
     router.refresh();
   };
 
-  // Entretiempo: aviso sonoro cuando quedan 30 segundos
+  const [ahoraMs, setAhoraMs] = useState(() => Date.now());
+
+  // Entretiempo: aviso sonoro cuando quedan 30 segundos y refresco del minuto de referencia
   useEffect(() => {
-    if (planilla.liveStatus !== "entretiempo") return;
+    if (!enJuego) return;
     const id = setInterval(() => {
-      const restantes = segundosRestantes(estadoReloj, Date.now());
-      if (restantes === 30) sonarBeep();
+      const now = Date.now();
+      setAhoraMs(now);
+      if (planilla.liveStatus === "entretiempo") {
+        const restantes = segundosRestantes(estadoReloj, now);
+        if (restantes === 30) sonarBeep();
+      }
     }, 1000);
     return () => clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [planilla.liveStatus, planilla.relojCorriendo, planilla.relojIniciadoAt]);
+  }, [enJuego, planilla.liveStatus, planilla.relojCorriendo, planilla.relojIniciadoAt]);
 
   return (
     <div className="flex flex-col gap-4">
@@ -309,7 +314,7 @@ export function PlanillaEnVivoPanel({ planilla }: { planilla: PlanillaEnVivo }) 
               planilla.duracionTiempoMin,
               Math.floor(
                 (planilla.duracionTiempoMin * 60 -
-                  segundosRestantes(estadoReloj, Date.now())) /
+                  segundosRestantes(estadoReloj, ahoraMs)) /
                   60
               ) + 1
             ),

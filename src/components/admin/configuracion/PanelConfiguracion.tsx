@@ -87,14 +87,14 @@ export function PanelConfiguracion({
   initialAuditLogs,
 }: PanelConfiguracionProps) {
   const [activeTab, setActiveTab] = useState<TabType>("general");
-  const [isPending, startTransition] = useTransition();
+  const [, startTransition] = useTransition();
 
   // Estados locales sincronizados
   const [config, setConfig] = useState<LeagueFullConfig>(initialConfig);
   const [sponsors, setSponsors] = useState<SponsorItem[]>(initialSponsors);
   const [categories, setCategories] = useState<CategoryItem[]>(initialCategories);
   const [venues, setVenues] = useState<VenueItem[]>(initialVenues);
-  const [auditLogs, setAuditLogs] = useState<ConfigAuditLogItem[]>(initialAuditLogs);
+  const [auditLogs] = useState<ConfigAuditLogItem[]>(initialAuditLogs);
 
   // Matriz de Dirty State
   const [dirtySections, setDirtySections] = useState<DirtySectionsState>({

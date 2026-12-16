@@ -3,7 +3,6 @@
 import { revalidatePath } from "next/cache";
 import { createLfsServerClient } from "@/lib/infrastructure/supabase/server";
 import {
-  esCarpetaValida,
   formatoDeArchivo,
   ordenarDocumentos,
   ordenarVersiones,

@@ -6,9 +6,12 @@ import { createLfsAdminClient } from "@/lib/infrastructure/supabase/admin";
 import {
   anioDeFecha,
   validarCategoriasPorAnio,
+  validarMontoAbonadoInscripcion,
   DOCUMENTOS_INSCRIPCION,
   type CategoriaConRango,
 } from "@/lib/core/rules/jugadoresRules";
+import { parsearPesosAr } from "@/lib/core/tesoreria/money";
+import { registrarMovimientoInscripcionJugador } from "@/lib/infrastructure/inscripcionTesoreria";
 import {
   InscripcionJugadorInputSchema,
   type ActionResponse,
@@ -78,15 +81,16 @@ async function requireAdminOClubDuenio(clubId: string) {
     .single();
 
   if (profile?.role === "admin") {
-    return { supabase, error: null, esAdmin: true };
+    return { supabase, error: null, esAdmin: true, userId: user.id };
   }
   if (profile?.role === "club" && profile.club_id === clubId) {
-    return { supabase, error: null, esAdmin: false };
+    return { supabase, error: null, esAdmin: false, userId: user.id };
   }
   return {
     supabase,
     error: "Solo la liga o el propio club pueden inscribir jugadores en este plantel.",
     esAdmin: false,
+    userId: user.id,
   };
 }
 
@@ -379,17 +383,25 @@ export async function inscribirJugador(
     documentosArchivos.push({ clave: doc.clave, archivo });
   }
 
+  // Monto declarado como abonado en la inscripción (soporta 1 o 2 pagos)
+  const montoAbonado = Math.max(0, parsearPesosAr(formData.get("monto_abonado") as string));
+  const adminResolucion = texto(formData, "admin_resolucion");
+
   // Paso 10: la liga inscribe en cualquier club; el club solo en el suyo
-  const { supabase, error, esAdmin } = await requireAdminOClubDuenio(clubId);
+  const { supabase, error, esAdmin, userId } = await requireAdminOClubDuenio(clubId);
   if (error) return { ok: false, error };
 
-  // Validación por año de nacimiento — REGLA ESTRICTA (Paso 10B): si las
-  // categorías tienen rango de años configurado, el jugador se inscribe SOLO
-  // en la categoría de su año (ni más grande ni más chica). Jugar "para
-  // arriba" se permite en la planilla del partido, no en la inscripción.
-  const { data: categorias } = await supabase
+  // Validación por año de nacimiento — REGLA ESTRICTA (Paso 10B)
+  const { data: categoriasInitial, error: catErr } = await supabase
     .from("categories")
-    .select("id, name, level_hierarchy, anio_desde, anio_hasta");
+    .select("id, name, level_hierarchy, anio_desde, anio_hasta, monto_inscripcion");
+  let categorias = categoriasInitial;
+  if (catErr) {
+    const fbCat = await supabase
+      .from("categories")
+      .select("id, name, level_hierarchy, anio_desde, anio_hasta");
+    categorias = (fbCat.data ?? []).map((c) => ({ ...c, monto_inscripcion: 0 }));
+  }
 
   const validacionAnio = validarCategoriasPorAnio(
     anioDeFecha(fecha_nacimiento) as number,
@@ -398,6 +410,22 @@ export async function inscribirJugador(
   );
   if (!validacionAnio.ok) {
     return { ok: false, error: validacionAnio.error };
+  }
+
+  // Arancel vigente de la categoría seleccionada
+  const catElegida = (categorias ?? []).find((c) => categoryIds.includes(c.id as string));
+  const arancelCategoria = Math.max(
+    0,
+    Number((catElegida as { monto_inscripcion?: number | null } | undefined)?.monto_inscripcion ?? 0)
+  );
+  const tieneComprobante = documentosArchivos.some((d) => d.clave === "comprobante_federacion");
+  const validacionPago = validarMontoAbonadoInscripcion({
+    arancel: arancelCategoria,
+    montoAbonado,
+    tieneComprobante,
+  });
+  if (!validacionPago.ok) {
+    return { ok: false, error: validacionPago.error };
   }
 
   // Planteles (Paso 10B): primero hay que CREAR el plantel de la categoría
@@ -420,35 +448,63 @@ export async function inscribirJugador(
   }
 
   // 1. Crear el jugador (el DNI es único en toda la liga).
-  // Las inscripciones enviadas por los clubes quedan en estado "pendiente"
-  // para ser revisadas y dictaminadas (aprobar / en deuda / denegar) en Trámites por la federación.
-  const statusInicial = esAdmin ? "activo" : "pendiente";
-  let playerRes = await supabase
-    .from("players")
-    .insert({
+  // Las inscripciones enviadas por los clubes SIEMPRE quedan en "pendiente" hasta habilitación FVF.
+  let statusInicial: "activo" | "pendiente" | "en_deuda" = "pendiente";
+  if (esAdmin) {
+    if (arancelCategoria <= 0) {
+      statusInicial = "activo";
+    } else if (adminResolucion === "aprobar_directo" && montoAbonado >= arancelCategoria) {
+      statusInicial = "activo";
+    } else if (adminResolucion === "habilitar_en_deuda") {
+      statusInicial = "en_deuda";
+    } else {
+      statusInicial = "pendiente";
+    }
+  }
+
+  const baseInsert: Record<string, unknown> = {
+    dni,
+    first_name,
+    last_name,
+    fecha_nacimiento,
+    status: statusInicial,
+    inscripcion_arancel: arancelCategoria,
+    inscripcion_monto_informado: montoAbonado,
+  };
+  if (numero_camiseta !== null) {
+    baseInsert.numero_camiseta = numero_camiseta;
+  }
+
+  let playerRes = await supabase.from("players").insert(baseInsert).select("id").single();
+
+  // Fallback progresivo si faltara alguna columna opcional de SQL
+  if (
+    playerRes.error &&
+    /numero_camiseta|inscripcion_arancel|inscripcion_monto_informado/i.test(
+      playerRes.error.message ?? ""
+    )
+  ) {
+    if (
+      /inscripcion_arancel/i.test(playerRes.error.message ?? "") &&
+      (arancelCategoria > 0 || montoAbonado > 0)
+    ) {
+      return {
+        ok: false,
+        error:
+          "Falta ejecutar el script supabase_inscripcion_jugadores_tesoreria.sql en Supabase para registrar inscripciones con arancel.",
+      };
+    }
+    const sinNuevos = {
       dni,
       first_name,
       last_name,
       fecha_nacimiento,
-      numero_camiseta,
       status: statusInicial,
-    })
-    .select("id")
-    .single();
-
-  // Fallback si la columna numero_camiseta todavía no existe en la base de datos
-  if (playerRes.error && playerRes.error.message?.includes("numero_camiseta")) {
-    playerRes = await supabase
-      .from("players")
-      .insert({
-        dni,
-        first_name,
-        last_name,
-        fecha_nacimiento,
-        status: statusInicial,
-      })
-      .select("id")
-      .single();
+      ...(numero_camiseta !== null && !/numero_camiseta/i.test(playerRes.error.message ?? "")
+        ? { numero_camiseta }
+        : {}),
+    };
+    playerRes = await supabase.from("players").insert(sinNuevos).select("id").single();
   }
 
   const { data: player, error: playerError } = playerRes;
@@ -545,9 +601,39 @@ export async function inscribirJugador(
     };
   }
 
+  // 4. Si el Admin resolvió directo en la carga (Aprobar directo o Habilitar en deuda)
+  //    y hay arancel > 0, registrar automáticamente en Tesorería.
+  if (
+    esAdmin &&
+    userId &&
+    arancelCategoria > 0 &&
+    (adminResolucion === "aprobar_directo" || adminResolucion === "habilitar_en_deuda")
+  ) {
+    const mov = await registrarMovimientoInscripcionJugador({
+      admin,
+      operatorUserId: userId,
+      playerId: player.id,
+      clubId,
+      playerNombreCompleto: `${last_name}, ${first_name}`,
+      categoriaNombre: (catElegida?.name as string | undefined) ?? "",
+      arancel: arancelCategoria,
+      montoCobrarAhora: montoAbonado,
+      metodo: "transferencia",
+      origenCobro: documents["comprobante_federacion"] ? "club_comprobante" : "caja_presencial",
+      comprobanteDocPath: documents["comprobante_federacion"] ?? null,
+    });
+    if (!mov.ok) {
+      await admin.from("player_categories").delete().eq("player_id", player.id);
+      await admin.from("players").delete().eq("id", player.id);
+      return { ok: false, error: mov.error ?? "No se pudo registrar el movimiento en Tesorería." };
+    }
+  }
+
   revalidatePath(`/admin/equipos/${clubId}/plantel`);
   revalidatePath(`/club/planteles`);
   revalidatePath(`/admin/tramites`);
+  revalidatePath(`/admin/tesoreria`);
+  revalidatePath(`/club/finanzas`);
   return { ok: true };
 }
 
@@ -683,7 +769,6 @@ export async function crearPlantel(
 
   revalidatePath(`/admin/equipos/${clubId}/plantel`);
   revalidatePath(`/club/planteles`);
-  revalidatePath(`/admin/tramites`);
   return { ok: true };
 }
 

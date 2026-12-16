@@ -23,7 +23,14 @@ export function BadgeMensajeria() {
   }, []);
 
   useEffect(() => {
-    refrescar();
+    let activo = true;
+    void contarNoLeidos()
+      .then((res) => {
+        if (activo) setCantidad(res ?? 0);
+      })
+      .catch(() => {
+        // Ignorar de forma segura si no hay conexión o sesión activa
+      });
 
     const supabase = createLfsClient();
     const canal = supabase
@@ -41,6 +48,7 @@ export function BadgeMensajeria() {
       .subscribe();
 
     return () => {
+      activo = false;
       supabase.removeChannel(canal);
     };
   }, [refrescar]);

@@ -1,12 +1,11 @@
 "use client";
 
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, Wallet, TrendingUp, TrendingDown } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 
 export default function EquiposSubPagesCatchAll() {
   const params = useParams();
   const router = useRouter();
-  const clubId = params.id as string;
   const slug = params.slug as string[];
   const subRoute = slug ? slug[0] : "";
 

@@ -16,7 +16,6 @@ import {
   Menu,
   X,
   Scale,
-  ShieldCheck,
   AlertCircle,
   CheckCircle,
   XCircle,
@@ -58,7 +57,6 @@ export function ClubSidebar({ clubName, clubStatus, userName, children }: ClubSi
   ];
 
   const status = STATUS_UI[clubStatus] ?? STATUS_UI.inhabilitado;
-  const statusIconColor = clubStatus === "habilitado" ? "text-green-500" : clubStatus === "en_revision" ? "text-orange-500" : "text-red-500";
 
   const iniciales = clubName
     .split(" ")

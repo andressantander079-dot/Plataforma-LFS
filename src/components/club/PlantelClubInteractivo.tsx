@@ -45,6 +45,7 @@ export interface CategoriaConRangoUI {
   level_hierarchy: number;
   anio_desde: number | null;
   anio_hasta: number | null;
+  monto_inscripcion?: number | null;
 }
 
 export interface JugadorFila {
@@ -57,6 +58,11 @@ export interface JugadorFila {
   numeroCamiseta?: number | null;
   documentosCargados: string[]; // claves presentes en players.documents
   documents?: Record<string, string>;
+  inscripcionArancel?: number | null;
+  inscripcionMontoInformado?: number;
+  inscripcionChargeId?: string | null;
+  inscripcionPagadoTesoreria?: number;
+  inscripcionSaldoTesoreria?: number;
 }
 
 export interface PlantelUI {

@@ -1,8 +1,9 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import { X, Layers, AlertCircle, Loader2 } from "lucide-react";
+import { X, Layers, AlertCircle, Loader2, DollarSign } from "lucide-react";
 import type { CategoryItem } from "@/lib/core/rules/configuracionRules";
+import { InputPesosAr } from "@/components/tesoreria/InputPesosAr";
 
 interface ModalCategoriaProps {
   isOpen: boolean;
@@ -13,6 +14,7 @@ interface ModalCategoriaProps {
     gender: "masculino" | "femenino" | "mixto";
     anio_desde: number | null;
     anio_hasta: number | null;
+    monto_inscripcion: number;
     is_active: boolean;
   }) => Promise<{ success: boolean; error?: string }>;
   onCerrar: () => void;
@@ -31,31 +33,42 @@ export function ModalCategoria({
   const [gender, setGender] = useState<"masculino" | "femenino" | "mixto">("masculino");
   const [anioDesde, setAnioDesde] = useState<string>("");
   const [anioHasta, setAnioHasta] = useState<string>("");
+  const [montoInscripcion, setMontoInscripcion] = useState<number>(0);
   const [isActive, setIsActive] = useState(true);
+  const [prevSync, setPrevSync] = useState<{ isOpen: boolean; catId: string | null }>({
+    isOpen: false,
+    catId: null,
+  });
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const firstInputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    if (categoriaAEditar) {
-      setName(categoriaAEditar.name);
-      setLevelHierarchy(categoriaAEditar.level_hierarchy || 1);
-      setGender(categoriaAEditar.gender || "masculino");
-      setAnioDesde(categoriaAEditar.anio_desde ? String(categoriaAEditar.anio_desde) : "");
-      setAnioHasta(categoriaAEditar.anio_hasta ? String(categoriaAEditar.anio_hasta) : "");
-      setIsActive(categoriaAEditar.is_active ?? true);
-    } else {
-      setName("");
-      setLevelHierarchy(1);
-      setGender("masculino");
-      setAnioDesde("");
-      setAnioHasta("");
-      setIsActive(true);
+  const catIdActual = categoriaAEditar?.id ?? null;
+  if (prevSync.isOpen !== isOpen || prevSync.catId !== catIdActual) {
+    setPrevSync({ isOpen, catId: catIdActual });
+    if (isOpen) {
+      if (categoriaAEditar) {
+        setName(categoriaAEditar.name);
+        setLevelHierarchy(categoriaAEditar.level_hierarchy || 1);
+        setGender(categoriaAEditar.gender || "masculino");
+        setAnioDesde(categoriaAEditar.anio_desde ? String(categoriaAEditar.anio_desde) : "");
+        setAnioHasta(categoriaAEditar.anio_hasta ? String(categoriaAEditar.anio_hasta) : "");
+        setMontoInscripcion(Number(categoriaAEditar.monto_inscripcion ?? 0));
+        setIsActive(categoriaAEditar.is_active ?? true);
+      } else {
+        setName("");
+        setLevelHierarchy(1);
+        setGender("masculino");
+        setAnioDesde("");
+        setAnioHasta("");
+        setMontoInscripcion(0);
+        setIsActive(true);
+      }
+      setErrorMsg(null);
     }
-    setErrorMsg(null);
-  }, [categoriaAEditar, isOpen]);
+  }
 
   useEffect(() => {
     if (isOpen) {
@@ -90,6 +103,7 @@ export function ModalCategoria({
         gender,
         anio_desde: numDesde,
         anio_hasta: numHasta,
+        monto_inscripcion: Number(montoInscripcion) || 0,
         is_active: isActive,
       });
 
@@ -125,8 +139,8 @@ export function ModalCategoria({
               </h3>
               <p className="text-xs text-slate-500">
                 {categoriaAEditar
-                  ? "Modificá jerarquía, género o rangos de edad."
-                  : "Definí una nueva categoría para la liga de fútsal."}
+                  ? "Modificá jerarquía, género, arancel o rangos de edad."
+                  : "Definí una nueva categoría para la Federación de Voleibol Fueguina."}
               </p>
             </div>
           </div>
@@ -235,6 +249,32 @@ export function ModalCategoria({
             </div>
             <p className="text-[10px] text-slate-400">
               Se utiliza en el módulo de planteles e inscripciones para validar automáticamente la categoría base según DNI/fecha de nacimiento.
+            </p>
+          </div>
+
+          {/* Arancel de Inscripción de Jugadores */}
+          <div className="bg-orange-50/70 border border-orange-200/80 rounded-xl p-3.5 flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="cat-monto-inscripcion"
+                className="text-xs font-bold text-[#1A2A44] flex items-center gap-1.5"
+              >
+                <DollarSign className="w-4 h-4 text-[#F97316]" />
+                Monto de Inscripción de Jugadores (ARS)
+              </label>
+              <span className="text-[10px] font-bold text-slate-500">0 = sin arancel</span>
+            </div>
+            <InputPesosAr
+              id="cat-monto-inscripcion"
+              name="monto_inscripcion"
+              value={montoInscripcion}
+              onChange={setMontoInscripcion}
+              min={0}
+              placeholder="Ej: 30.000"
+            />
+            <p className="text-[10px] text-slate-500 leading-relaxed">
+              Este valor se sugiere automáticamente al inscribir futuros jugadores en esta categoría
+              y calcula el saldo pendiente en Trámites y Tesorería.
             </p>
           </div>
 

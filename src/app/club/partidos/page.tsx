@@ -21,6 +21,7 @@ import {
 } from "@/lib/config/brand";
 import { TablaPosiciones } from "@/components/competencias/TablaPosiciones";
 import { GestionPlantelClub } from "@/components/planilla/GestionPlantelClub";
+import { BotonResultadoCompartibleClub } from "@/components/club/BotonResultadoCompartibleClub";
 import { obtenerEstadosPlanilla } from "@/lib/actions/planilla.actions";
 
 /**
@@ -434,6 +435,7 @@ export default async function ClubPartidos() {
                             <FileDown className="w-3 h-3" /> Planilla
                           </Link>
                         )}
+                        <BotonResultadoCompartibleClub matchId={p.id} />
                         <Link
                           href={`/club/partidos/${p.id}?tab=estadisticas`}
                           title="Ver estadísticas individuales con fotos del partido, de mi equipo y del rival"

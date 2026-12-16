@@ -3,6 +3,9 @@ import {
   puedeCerrarSetVoley,
   esCambioDeLadoTieBreak,
   partidoTieneGanador,
+  evaluarCierreSetVoley,
+  evaluarEstadoConvocatoriasVoley,
+  calcularDuracionMinutos,
   rotarZonaHorario,
   desrotarZonaAntihorario,
   validarPosicionLibero,
@@ -11,6 +14,8 @@ import {
   validarSustitucionVoley,
   calcularEstadisticasPartidoVoley,
   filtrarEstadisticasPorPermiso,
+  generarSetsWalkoverVoley,
+  validarNombrePlanillero,
   type JugadorCanchaVoley,
   type EventoPuntoVoley,
   type PerfilJugadorEstadistica,
@@ -189,11 +194,6 @@ describe("Tabla Federativa FVF — compareFederativeStandings y AbsoluteTieExcep
   });
 
   it("resuelve empate por Duelo Directo (ida y vuelta) cuando cocientes generales coinciden", () => {
-    const equipos: EquipoBaseVoley[] = [
-      { teamId: "A", nombre: "A - Ushuaia" },
-      { teamId: "B", nombre: "B - Río Grande" },
-    ];
-    // Ida: A gana 3-1 (95-80). Vuelta: B gana 3-1 (95-80)? No, hagamos que B gane por 3-1 con más tantos:
     // Si solo juegan entre ellos, el cociente general ya los separa; usamos 4 equipos para igualar generales y definir en H2H.
     const eq4: EquipoBaseVoley[] = [
       { teamId: "A", nombre: "A - Club Uno" },
@@ -294,5 +294,216 @@ describe("Estadísticas Individuales FVF — 5 Tipos de Punto y Privacidad de Er
     expect(paraPublico.jugadores.every((j) => j.erroresPropios === null)).toBe(true);
     expect(paraPublico.lideresLocal.masErrores).toBeNull();
     expect(paraPublico.lideresVisitante.masErrores).toBeNull();
+  });
+});
+
+describe("Voleibol FVF — Cierre Anticipado Bo3 (2-0) / Bo5, Duración y Convocatorias", () => {
+  it("en Bo3 al llegar 25-18 en Set 2 tras ganar Set 1 (2-0) cierra partido y etiqueta CERRAR SET 2 Y PLANILLA", () => {
+    const res = evaluarCierreSetVoley({
+      setsGanadosLocalPrevios: 1,
+      setsGanadosVisitantePrevios: 0,
+      bestOfSets: 3,
+      setNumeroActual: 2,
+      puntosLocalActual: 25,
+      puntosVisitanteActual: 18,
+    });
+
+    expect(res.setListoParaCerrar).toBe(true);
+    expect(res.ganadorSet).toBe("local");
+    expect(res.cierraPartido).toBe(true);
+    expect(res.ganadorPartido).toBe("local");
+    expect(res.setsLocalProyectado).toBe(2);
+    expect(res.setsVisitanteProyectado).toBe(0);
+    expect(res.etiquetaBotonCierre).toBe("CERRAR SET 2 Y PLANILLA");
+    expect(res.esTieBreak).toBe(false);
+  });
+
+  it("en Bo3 si Set 1 termina 25-20 (1-0) NO cierra partido y etiqueta CERRAR SET 1", () => {
+    const res = evaluarCierreSetVoley({
+      setsGanadosLocalPrevios: 0,
+      setsGanadosVisitantePrevios: 0,
+      bestOfSets: 3,
+      setNumeroActual: 1,
+      puntosLocalActual: 25,
+      puntosVisitanteActual: 20,
+    });
+
+    expect(res.setListoParaCerrar).toBe(true);
+    expect(res.ganadorSet).toBe("local");
+    expect(res.cierraPartido).toBe(false);
+    expect(res.ganadorPartido).toBeNull();
+    expect(res.setsLocalProyectado).toBe(1);
+    expect(res.setsVisitanteProyectado).toBe(0);
+    expect(res.etiquetaBotonCierre).toBe("CERRAR SET 1");
+  });
+
+  it("en Bo3 si Visitante empata 1-1 en Set 2 NO cierra partido, pero en Set 3 (15-12) sí cierra 2-1", () => {
+    const set2 = evaluarCierreSetVoley({
+      setsGanadosLocalPrevios: 1,
+      setsGanadosVisitantePrevios: 0,
+      bestOfSets: 3,
+      setNumeroActual: 2,
+      puntosLocalActual: 21,
+      puntosVisitanteActual: 25,
+    });
+    expect(set2.setListoParaCerrar).toBe(true);
+    expect(set2.cierraPartido).toBe(false);
+    expect(set2.setsLocalProyectado).toBe(1);
+    expect(set2.setsVisitanteProyectado).toBe(1);
+    expect(set2.etiquetaBotonCierre).toBe("CERRAR SET 2");
+
+    const set3 = evaluarCierreSetVoley({
+      setsGanadosLocalPrevios: 1,
+      setsGanadosVisitantePrevios: 1,
+      bestOfSets: 3,
+      setNumeroActual: 3,
+      puntosLocalActual: 12,
+      puntosVisitanteActual: 15,
+    });
+    expect(set3.setListoParaCerrar).toBe(true);
+    expect(set3.esTieBreak).toBe(true);
+    expect(set3.cierraPartido).toBe(true);
+    expect(set3.ganadorPartido).toBe("visitante");
+    expect(set3.setsLocalProyectado).toBe(1);
+    expect(set3.setsVisitanteProyectado).toBe(2);
+    expect(set3.etiquetaBotonCierre).toBe("CERRAR SET 3 Y PLANILLA");
+  });
+
+  it("en Bo5 NO cierra en 2-0, y SÍ cierra en 3-0 (Set 3), 3-1 (Set 4) y 3-2 (Set 5 tie-break)", () => {
+    const bo5Set2 = evaluarCierreSetVoley({
+      setsGanadosLocalPrevios: 1,
+      setsGanadosVisitantePrevios: 0,
+      bestOfSets: 5,
+      setNumeroActual: 2,
+      puntosLocalActual: 25,
+      puntosVisitanteActual: 19,
+    });
+    expect(bo5Set2.cierraPartido).toBe(false);
+    expect(bo5Set2.etiquetaBotonCierre).toBe("CERRAR SET 2");
+
+    const bo5Set3 = evaluarCierreSetVoley({
+      setsGanadosLocalPrevios: 2,
+      setsGanadosVisitantePrevios: 0,
+      bestOfSets: 5,
+      setNumeroActual: 3,
+      puntosLocalActual: 25,
+      puntosVisitanteActual: 22,
+    });
+    expect(bo5Set3.cierraPartido).toBe(true);
+    expect(bo5Set3.ganadorPartido).toBe("local");
+    expect(bo5Set3.etiquetaBotonCierre).toBe("CERRAR SET 3 Y PLANILLA");
+
+    const bo5Set5 = evaluarCierreSetVoley({
+      setsGanadosLocalPrevios: 2,
+      setsGanadosVisitantePrevios: 2,
+      bestOfSets: 5,
+      setNumeroActual: 5,
+      puntosLocalActual: 16,
+      puntosVisitanteActual: 14,
+    });
+    expect(bo5Set5.esTieBreak).toBe(true);
+    expect(bo5Set5.cierraPartido).toBe(true);
+    expect(bo5Set5.ganadorPartido).toBe("local");
+    expect(bo5Set5.etiquetaBotonCierre).toBe("CERRAR SET 5 Y PLANILLA");
+  });
+
+  it("no marca cierre si aún no se alcanzó la diferencia de 2 puntos (ej. 25-24 en Set 2 Bo3)", () => {
+    const res = evaluarCierreSetVoley({
+      setsGanadosLocalPrevios: 1,
+      setsGanadosVisitantePrevios: 0,
+      bestOfSets: 3,
+      setNumeroActual: 2,
+      puntosLocalActual: 25,
+      puntosVisitanteActual: 24,
+    });
+    expect(res.setListoParaCerrar).toBe(false);
+    expect(res.cierraPartido).toBe(false);
+    expect(res.ganadorSet).toBeNull();
+    expect(res.ganadorPartido).toBeNull();
+  });
+
+  it("calcula duración de set/partido en minutos con mínimo de 1 min para intervalos válidos", () => {
+    expect(
+      calcularDuracionMinutos("2026-12-15T18:00:00.000Z", "2026-12-15T18:24:00.000Z")
+    ).toBe(24);
+    expect(
+      calcularDuracionMinutos("2026-12-15T18:00:00.000Z", "2026-12-15T18:00:20.000Z")
+    ).toBe(1);
+    expect(
+      calcularDuracionMinutos("2026-12-15T18:10:00.000Z", "2026-12-15T18:05:00.000Z")
+    ).toBeNull();
+    expect(calcularDuracionMinutos(null, "2026-12-15T18:24:00.000Z")).toBeNull();
+  });
+
+  it("marca convocatorias como verificadas si ambos confirmaron, si hay 6 titulares o si el partido está en vivo/finalizado", () => {
+    const pendiente = evaluarEstadoConvocatoriasVoley({
+      confirmadaLocal: "2026-12-15T17:00:00.000Z",
+      confirmadaVisitante: null,
+      titularesLocalCount: 6,
+      titularesVisitanteCount: 3,
+      partidoEnVivo: false,
+      partidoFinalizado: false,
+      nombreLocal: "Club Local",
+      nombreVisitante: "Atlético Austral",
+    });
+    expect(pendiente.ambasConfirmadas).toBe(false);
+    expect(pendiente.localConfirmada).toBe(true);
+    expect(pendiente.visitanteConfirmada).toBe(false);
+    expect(pendiente.detalle).toContain("Atlético Austral");
+
+    // 6 titulares cargados en ambos equipos -> VERIFICADO aunque falte confirmación formal
+    const porTitulares = evaluarEstadoConvocatoriasVoley({
+      confirmadaLocal: "2026-12-15T17:00:00.000Z",
+      confirmadaVisitante: null,
+      titularesLocalCount: 6,
+      titularesVisitanteCount: 6,
+      partidoEnVivo: false,
+      partidoFinalizado: false,
+      nombreLocal: "Club Local",
+      nombreVisitante: "Atlético Austral",
+    });
+    expect(porTitulares.ambasConfirmadas).toBe(true);
+    expect(porTitulares.resueltoOperativamente).toBe(true);
+
+    // Partido ya en vivo -> VERIFICADO
+    const enVivo = evaluarEstadoConvocatoriasVoley({
+      confirmadaLocal: null,
+      confirmadaVisitante: null,
+      titularesLocalCount: 0,
+      titularesVisitanteCount: 0,
+      partidoEnVivo: true,
+      partidoFinalizado: false,
+    });
+    expect(enVivo.ambasConfirmadas).toBe(true);
+
+    // Partido finalizado -> VERIFICADO
+    const finalizado = evaluarEstadoConvocatoriasVoley({
+      confirmadaLocal: null,
+      confirmadaVisitante: null,
+      titularesLocalCount: 0,
+      titularesVisitanteCount: 0,
+      partidoEnVivo: false,
+      partidoFinalizado: true,
+    });
+    expect(finalizado.ambasConfirmadas).toBe(true);
+  });
+
+  it("generarSetsWalkoverVoley produce 2-0 (25-0) en Bo3 y 3-0 (25-0) en Bo5", () => {
+    const woBo3 = generarSetsWalkoverVoley(3, "home", "2026-12-15T20:00:00.000Z");
+    expect(woBo3).toHaveLength(2);
+    expect(woBo3.every((s) => s.home === 25 && s.away === 0 && s.finalizado)).toBe(true);
+
+    const woBo5 = generarSetsWalkoverVoley(5, "away", "2026-12-15T20:00:00.000Z");
+    expect(woBo5).toHaveLength(3);
+    expect(woBo5.every((s) => s.home === 0 && s.away === 25 && s.finalizado)).toBe(true);
+  });
+
+  it("validarNombrePlanillero acepta nombres con letras/acentos y rechaza números o vacíos", () => {
+    expect(validarNombrePlanillero("María José O'Connor").ok).toBe(true);
+    expect(validarNombrePlanillero("Andrés Pérez-López").ok).toBe(true);
+    expect(validarNombrePlanillero("").ok).toBe(false);
+    expect(validarNombrePlanillero("A").ok).toBe(false);
+    expect(validarNombrePlanillero("Planillero 123").ok).toBe(false);
+    expect(validarNombrePlanillero("planillero@fvf.ar").ok).toBe(false);
   });
 });

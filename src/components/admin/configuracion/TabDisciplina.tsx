@@ -8,7 +8,6 @@ import {
   AlertTriangle,
   Coins,
   Clock,
-  ShieldCheck,
 } from "lucide-react";
 import type { LeagueDisciplineConfig } from "@/lib/core/rules/configuracionRules";
 import { formatMoneda } from "@/lib/core/rules/configuracionRules";

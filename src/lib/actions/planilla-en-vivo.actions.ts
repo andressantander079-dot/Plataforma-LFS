@@ -12,7 +12,6 @@ import {
   numerosDuplicados,
   puedePedirTiempo,
   TITULARES_REQUERIDOS,
-  type FaltasPorTiempo,
   type NivelFaltas,
   type TipoEvento,
 } from "@/lib/core/rules/planillaPremiumRules";
@@ -25,6 +24,7 @@ import {
   type VotanteFigura,
   type VotoFigura,
 } from "@/lib/core/rules/firmasRules";
+import { evaluarEstadoConvocatoriasVoley } from "@/lib/core/rules/voleyRules";
 import type { FaseReloj } from "@/lib/core/rules/relojRules";
 
 /**
@@ -108,6 +108,7 @@ export interface PlanillaEnVivo {
   figuraNombre: string | null;
   // reloj
   liveStatus: FaseReloj;
+  enVivoDesde: string | null;
   relojCorriendo: boolean;
   relojIniciadoAt: string | null;
   relojSegundosBase: number;
@@ -118,6 +119,8 @@ export interface PlanillaEnVivo {
   sheetStatus: string | null;
   confirmadaLocal: string | null;
   confirmadaVisitante: string | null;
+  convocatoriaConfirmadaLocal: boolean;
+  convocatoriaConfirmadaVisitante: boolean;
   staffConfirmado: boolean;
   cuerpoTecnico: CuerpoTecnico;
   observaciones: string | null;
@@ -129,6 +132,9 @@ export interface PlanillaEnVivo {
   // datos
   arbitroPrincipalId: string | null;
   arbitroPrincipalNombre: string | null;
+  tieneSegundoArbitro: boolean;
+  segundoArbitroNombre: string | null;
+  planilleroNombreSesion: string;
   oficiales: OficialPartido[];
   convocados: ConvocadoVivo[];
   eventos: EventoVivo[];
@@ -221,10 +227,12 @@ function revalidarVivo(matchId: string) {
   revalidatePath(`/arbitro/planillas/${matchId}`);
   revalidatePath(`/club/partidos/${matchId}`);
   revalidatePath(`/admin/planillas/${matchId}`);
+  revalidatePath(`/planilla-oficial/${matchId}`);
   revalidatePath(`/en-vivo/${matchId}`);
   revalidatePath("/en-vivo");
   revalidatePath("/");
   revalidatePath("/fixture");
+  revalidatePath("/posiciones");
 }
 
 // ---------- Notificaciones internas (best-effort, nunca rompen) ----------
@@ -292,7 +300,7 @@ export async function obtenerPlanillaEnVivo(matchId: string): Promise<{
   error?: string;
 }> {
   try {
-    const { supabase, user, role, clubId } = await obtenerContexto();
+    const { supabase, user, role, nombre, clubId } = await obtenerContexto();
 
     const { data: match, error } = await supabase
       .from("matches")
@@ -478,6 +486,95 @@ export async function obtenerPlanillaEnVivo(matchId: string): Promise<{
       planilleroNombre: (ct.planillero_nombre as string) ?? "",
     };
 
+    // Leer sheet_data de forma tolerante (puede no existir en entornos sin migración de vóley)
+    let sheetDataVoley: Record<string, unknown> = {};
+    try {
+      const { data: matchExtra } = await supabase
+        .from("matches")
+        .select("sheet_data")
+        .eq("id", matchId)
+        .maybeSingle();
+      if (
+        matchExtra?.sheet_data &&
+        typeof matchExtra.sheet_data === "object" &&
+        !Array.isArray(matchExtra.sheet_data)
+      ) {
+        sheetDataVoley = matchExtra.sheet_data as Record<string, unknown>;
+      }
+    } catch {
+      sheetDataVoley = {};
+    }
+
+    const staffArbitralVoley =
+      sheetDataVoley.staffArbitral &&
+      typeof sheetDataVoley.staffArbitral === "object" &&
+      !Array.isArray(sheetDataVoley.staffArbitral)
+        ? (sheetDataVoley.staffArbitral as Record<string, unknown>)
+        : {};
+
+    const segundoOficial = oficiales.find(
+      (o) => o.rol === "segundo_arbitro" && o.estado === "aceptada"
+    );
+    const segundoArbitroRaw =
+      segundoOficial?.nombre?.trim() ||
+      (typeof staffArbitralVoley.segundoArbitroNombre === "string"
+        ? staffArbitralVoley.segundoArbitroNombre.trim()
+        : "") ||
+      (typeof ct.segundo_arbitro === "string" ? ct.segundo_arbitro.trim() : "");
+    const segundoArbitroNombre = segundoArbitroRaw || null;
+    const tieneSegundoArbitro = Boolean(segundoArbitroNombre);
+
+    const planilleroNombreSesion = (nombre || user.email || "").trim();
+
+    const posHomeSheetCount = Array.isArray(sheetDataVoley.posHome)
+      ? sheetDataVoley.posHome.filter(Boolean).length
+      : 0;
+    const posAwaySheetCount = Array.isArray(sheetDataVoley.posAway)
+      ? sheetDataVoley.posAway.filter(Boolean).length
+      : 0;
+    const titLocalConv = convocados.filter(
+      (c) => c.teamId === match.home_team_id && c.esTitular
+    ).length;
+    const titAwayConv = convocados.filter(
+      (c) => c.teamId === match.away_team_id && c.esTitular
+    ).length;
+
+    const liveStatusActual = (match.live_status ?? "sin_iniciar") as FaseReloj;
+    const partidoFinalizado =
+      match.status === "jugado" ||
+      match.status === "wo" ||
+      match.status === "suspendido" ||
+      liveStatusActual === "finalizado" ||
+      sheet?.status === "aprobada";
+    const partidoEnVivo =
+      !partidoFinalizado &&
+      (liveStatusActual === "primer_tiempo" ||
+        liveStatusActual === "entretiempo" ||
+        liveStatusActual === "segundo_tiempo" ||
+        Boolean(match.en_vivo_desde));
+
+    const estadoConv = evaluarEstadoConvocatoriasVoley({
+      confirmadaLocal: (sheet?.confirmada_local ?? null) as string | null,
+      confirmadaVisitante: (sheet?.confirmada_visitante ?? null) as string | null,
+      titularesLocalCount: Math.max(posHomeSheetCount, titLocalConv),
+      titularesVisitanteCount: Math.max(posAwaySheetCount, titAwayConv),
+      partidoEnVivo,
+      partidoFinalizado,
+      nombreLocal: local.name as string,
+      nombreVisitante: visitante.name as string,
+    });
+
+    const firmasSheetData =
+      sheetDataVoley.firmas &&
+      typeof sheetDataVoley.firmas === "object" &&
+      !Array.isArray(sheetDataVoley.firmas)
+        ? (sheetDataVoley.firmas as MapaFirmas)
+        : {};
+    const firmasCombinadas: MapaFirmas = {
+      ...firmasSheetData,
+      ...((sheet?.firmas ?? {}) as MapaFirmas),
+    };
+
     const data: PlanillaEnVivo = {
       matchId,
       competitionId: match.competition_id as string,
@@ -501,7 +598,8 @@ export async function obtenerPlanillaEnVivo(matchId: string): Promise<{
       colorVisitante: (match.color_visitante ?? null) as string | null,
       figuraPlayerId: (match.figura_player_id ?? null) as string | null,
       figuraNombre,
-      liveStatus: (match.live_status ?? "sin_iniciar") as FaseReloj,
+      liveStatus: liveStatusActual,
+      enVivoDesde: (match.en_vivo_desde ?? null) as string | null,
       relojCorriendo: Boolean(match.reloj_corriendo),
       relojIniciadoAt: (match.reloj_iniciado_at ?? null) as string | null,
       relojSegundosBase: (match.reloj_segundos_base ?? 0) as number,
@@ -511,16 +609,21 @@ export async function obtenerPlanillaEnVivo(matchId: string): Promise<{
       sheetStatus: (sheet?.status ?? null) as string | null,
       confirmadaLocal: (sheet?.confirmada_local ?? null) as string | null,
       confirmadaVisitante: (sheet?.confirmada_visitante ?? null) as string | null,
+      convocatoriaConfirmadaLocal: estadoConv.localConfirmada,
+      convocatoriaConfirmadaVisitante: estadoConv.visitanteConfirmada,
       staffConfirmado: Boolean(sheet?.staff_confirmado),
       cuerpoTecnico,
       observaciones: (sheet?.observaciones ?? null) as string | null,
-      firmas: ((sheet?.firmas ?? {}) as MapaFirmas) ?? {},
+      firmas: firmasCombinadas,
       votosFigura: ((sheet?.votos_figura ?? []) as VotoFigura[]) ?? [],
       capitanLocalId: (sheet?.capitan_local_id ?? null) as string | null,
       capitanVisitanteId: (sheet?.capitan_visitante_id ?? null) as string | null,
       cerradaAt: (sheet?.cerrada_at ?? null) as string | null,
       arbitroPrincipalId: (match.referee_id ?? null) as string | null,
       arbitroPrincipalNombre: (arbitro?.full_name ?? null) as string | null,
+      tieneSegundoArbitro,
+      segundoArbitroNombre,
+      planilleroNombreSesion,
       oficiales,
       convocados,
       eventos,
@@ -601,8 +704,6 @@ export async function guardarColores(
     return { error: e instanceof Error ? e.message : "Error inesperado." };
   }
 }
-
-const CLAVES_CT = ["dt_local", "ayudante_local", "dt_visitante", "ayudante_visitante", "planillero_nombre"] as const;
 
 function limpiarNombre(v: unknown): string {
   return String(v ?? "").trim().slice(0, 80);
@@ -3101,7 +3202,7 @@ export async function obtenerSeccionEnVivo(): Promise<{
  */
 export async function procesarAvisosAutomaticos(): Promise<{ ok: boolean }> {
   try {
-    const { supabase, user, role } = await obtenerContexto();
+    const { user, role } = await obtenerContexto();
     if (role !== "admin" && role !== "arbitro" && role !== "arbitro_asistente") {
       return { ok: true };
     }

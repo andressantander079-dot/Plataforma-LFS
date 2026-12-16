@@ -93,17 +93,19 @@ export function indiceRutaPublica(pathname: string): number {
 
 export function NavegacionPublicaFvf() {
   const pathname = usePathname() || "/";
+  const [prevPathname, setPrevPathname] = useState(pathname);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
   const loginRef = useRef<HTMLDivElement>(null);
 
   const activoIdx = indiceRutaPublica(pathname);
 
-  // Cerrar menús al cambiar de ruta
-  useEffect(() => {
+  // Cerrar menús al cambiar de ruta sin useEffect extra
+  if (prevPathname !== pathname) {
+    setPrevPathname(pathname);
     setMobileOpen(false);
     setLoginOpen(false);
-  }, [pathname]);
+  }
 
   // Cerrar dropdown / menú con click afuera o tecla Escape
   useEffect(() => {

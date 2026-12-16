@@ -66,6 +66,7 @@ interface Category {
   id: string;
   name: string;
   level_hierarchy: number;
+  monto_inscripcion?: number | null;
 }
 
 interface Props {
@@ -592,6 +593,7 @@ export function PlantelInteractivo({
         categories={categories}
         abierto={panelJugador}
         onCerrar={() => setPanelJugador(false)}
+        esAdmin
       />
       <PanelCredencialesClub
         clubId={clubId}

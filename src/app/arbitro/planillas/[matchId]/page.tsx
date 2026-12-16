@@ -10,6 +10,8 @@ import { PlanillaVoleyEnVivo } from "@/components/planilla-vivo/PlanillaVoleyEnV
 import { GateContrasena } from "@/components/planilla-vivo/GateContrasena";
 import { EstadoPlanillaBadge } from "@/components/planilla/VistaPlanilla";
 
+export const dynamic = "force-dynamic";
+
 /**
  * PLANILLA DEL ÁRBITRO — Paso 17C (premium)
  * Gate de contraseña (una vez por sesión), semáforo pre-partido, reloj
@@ -18,25 +20,31 @@ import { EstadoPlanillaBadge } from "@/components/planilla/VistaPlanilla";
  */
 export default async function PlanillaArbitroPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ matchId: string }>;
+  searchParams: Promise<{ override?: string }>;
 }) {
   const { matchId } = await params;
+  const { override } = await searchParams;
+  const esOverrideParam = override === "true";
 
   const [res, resArbitros, resEstadoInicial] = await Promise.all([
     obtenerPlanillaEnVivo(matchId),
     listarArbitrosDisponiblesAction(),
     obtenerEstadoInicialPlanillaVoleyAction(matchId),
   ]);
-  if (res.error || !res.data) redirect("/arbitro/designaciones");
+  if (res.error || !res.data) redirect(esOverrideParam ? "/admin/designaciones" : "/arbitro/designaciones");
 
   const planilla = res.data;
   const esInvolucrado =
     planilla.esPrincipal || planilla.esSegundo || planilla.esPlanillero || planilla.esAdmin;
   if (!esInvolucrado) redirect("/arbitro/designaciones");
 
-  const rolTxt = planilla.esAdmin
-    ? "Modo federación (override)"
+  const isAdminOverride = Boolean(planilla.esAdmin);
+
+  const rolTxt = isAdminOverride
+    ? "Modo Secretaría · Homologación Admin"
     : planilla.esPrincipal
       ? "Árbitro principal"
       : planilla.esSegundo
@@ -47,10 +55,11 @@ export default async function PlanillaArbitroPage({
     <div className="flex flex-col gap-5 max-w-[1440px] mx-auto w-full">
       <div className="border-b border-slate-200 pb-4 flex flex-wrap items-center gap-3">
         <Link
-          href="/arbitro/designaciones"
-          className="inline-flex items-center gap-1.5 text-slate-500 hover:text-[#1A2A44] text-xs font-bold transition-colors"
+          href={isAdminOverride ? "/admin/designaciones" : "/arbitro/designaciones"}
+          className="inline-flex items-center gap-1.5 text-slate-500 hover:text-[#1A2A44] text-xs font-bold transition-colors min-h-[44px]"
         >
-          <ArrowLeft className="w-4 h-4" /> Designaciones
+          <ArrowLeft className="w-4 h-4" />{" "}
+          {isAdminOverride ? "Volver a Designaciones Admin" : "Designaciones"}
         </Link>
         <div className="ml-auto flex items-center gap-2">
           <span className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest bg-[#1A2A44] text-white rounded-full px-3 py-1">
@@ -84,6 +93,7 @@ export default async function PlanillaArbitroPage({
         formatoInicial={resEstadoInicial.ok ? resEstadoInicial.formatoSets : undefined}
         arbitrosDisponibles={resArbitros.arbitros}
         estadoInicial={resEstadoInicial.ok ? resEstadoInicial.estadoInicial : undefined}
+        isAdminOverride={isAdminOverride}
       />
     </div>
   );

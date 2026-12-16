@@ -436,7 +436,7 @@ function fechaLegible(iso: string): string {
 export function generarTextoConsentimiento(d: DatosConsentimiento): string {
   const lineas: string[] = [
     "DOCUMENTO DE CONFORMIDAD DE TRANSFERENCIA DE JUGADOR/A",
-    "Federación de Voleibol Fueguina (LFS)",
+    "Federación de Voleibol Fueguina (FVF)",
     "",
     `En el día de la fecha, el/la jugador/a ${d.jugador}, DNI N° ${d.dni}, confirma que realizará el trámite de ${nombreTramite(d.tipo)} desde el club ${d.clubOrigen} hacia el club ${d.clubDestino}.`,
   ];
@@ -480,4 +480,190 @@ export function generarTextoTutor(t: {
     "",
     `Yo, ${t.apellido}, ${t.nombre}, DNI N° ${t.dni}, en mi carácter de ${t.parentesco} del/de la jugador/a menor de edad, AUTORIZO la transferencia declarada en este documento y dejo constancia de mi conformidad con mi firma dibujada y la foto de mi documento de identidad.`,
   ].join("\n");
+}
+
+// ============================================================================
+// 6. LINK DE FIRMA ONLINE Y NOTIFICACIONES POR MENSAJERÍA
+// ============================================================================
+
+export const TIPO_MENSAJE_LINK_FIRMA = "link_firma_pase";
+export const HORAS_VIGENCIA_FIRMA = 72;
+
+export type MotivoEnvioLinkFirma =
+  | "aprobacion"
+  | "regeneracion"
+  | "recordatorio"
+  | "destrabe";
+
+export interface MetadataLinkFirmaPase {
+  tipo: typeof TIPO_MENSAJE_LINK_FIRMA;
+  transfer_id: string;
+  firma_token: string;
+  firma_url: string;
+  jugador: string;
+  club_origen: string;
+  club_destino: string;
+  vence_horas: number;
+}
+
+export interface DatosNotificacionLinkFirma {
+  transferId: string;
+  firmaToken: string;
+  origin?: string | null;
+  jugador: string;
+  clubOrigen: string;
+  clubDestino: string;
+  tipoPase?: TipoPase | string;
+  venceHoras?: number;
+  motivo?: MotivoEnvioLinkFirma;
+  deuda?: {
+    monto: number;
+    modo: "cobrar" | "bloqueante";
+  } | null;
+}
+
+/** Devuelve la ruta relativa oficial para la firma pública del jugador. */
+export function construirRutaFirmaPase(token: string): string {
+  const limpio = token.trim();
+  return `/firmar-pase/${encodeURIComponent(limpio)}`;
+}
+
+/**
+ * Construye la URL directa del link de firma online del jugador.
+ * Si se pasa un origin http(s) válido, devuelve la URL completa;
+ * si no, devuelve la ruta relativa `/firmar-pase/<token>`.
+ */
+export function construirUrlFirmaPase(token: string, origin?: string | null): string {
+  const ruta = construirRutaFirmaPase(token);
+  const baseLimpia = origin?.trim().replace(/\/+$/, "") ?? "";
+  if (/^https?:\/\/[^/\s]+/i.test(baseLimpia)) {
+    return `${baseLimpia}${ruta}`;
+  }
+  return ruta;
+}
+
+/** Arma la metadata estructurada del mensaje de Mensajería para el link de firma. */
+export function construirMetadataLinkFirma(
+  datos: DatosNotificacionLinkFirma
+): MetadataLinkFirmaPase {
+  const tokenLimpio = datos.firmaToken.trim();
+  const venceHoras = datos.venceHoras ?? HORAS_VIGENCIA_FIRMA;
+  return {
+    tipo: TIPO_MENSAJE_LINK_FIRMA,
+    transfer_id: datos.transferId,
+    firma_token: tokenLimpio,
+    firma_url: construirUrlFirmaPase(tokenLimpio, datos.origin),
+    jugador: datos.jugador,
+    club_origen: datos.clubOrigen,
+    club_destino: datos.clubDestino,
+    vence_horas: venceHoras,
+  };
+}
+
+/** Lee y valida la metadata de un mensaje `link_firma_pase` desde jsonb. */
+export function leerMetadataLinkFirma(raw: unknown): MetadataLinkFirmaPase | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  if (obj.tipo !== TIPO_MENSAJE_LINK_FIRMA) return null;
+  const firmaToken = typeof obj.firma_token === "string" ? obj.firma_token.trim() : "";
+  const firmaUrl = typeof obj.firma_url === "string" ? obj.firma_url.trim() : "";
+  if (!firmaToken && !firmaUrl) return null;
+
+  return {
+    tipo: TIPO_MENSAJE_LINK_FIRMA,
+    transfer_id: typeof obj.transfer_id === "string" ? obj.transfer_id : "",
+    firma_token: firmaToken,
+    firma_url: firmaUrl || construirRutaFirmaPase(firmaToken),
+    jugador: typeof obj.jugador === "string" ? obj.jugador : "",
+    club_origen: typeof obj.club_origen === "string" ? obj.club_origen : "",
+    club_destino: typeof obj.club_destino === "string" ? obj.club_destino : "",
+    vence_horas:
+      typeof obj.vence_horas === "number" && Number.isFinite(obj.vence_horas) && obj.vence_horas > 0
+        ? obj.vence_horas
+        : HORAS_VIGENCIA_FIRMA,
+  };
+}
+
+/** Texto oficial del mensaje enviado al club de destino con el link directo de firma. */
+export function construirMensajeLinkFirmaClubDestino(
+  datos: DatosNotificacionLinkFirma
+): string {
+  const url = construirUrlFirmaPase(datos.firmaToken, datos.origin);
+  const tipoLabel = datos.tipoPase === "prestamo" ? "préstamo" : "pase definitivo";
+  const venceHoras = datos.venceHoras ?? HORAS_VIGENCIA_FIRMA;
+
+  let encabezado: string;
+  switch (datos.motivo) {
+    case "regeneracion":
+      encabezado = `🔗 Se generó un NUEVO link de firma online para el ${tipoLabel} de ${datos.jugador} (${datos.clubOrigen} → ${datos.clubDestino}).`;
+      break;
+    case "recordatorio":
+      encabezado = `⏰ Recordatorio de firma online: el ${tipoLabel} de ${datos.jugador} (${datos.clubOrigen} → ${datos.clubDestino}) todavía espera la firma del jugador.`;
+      break;
+    case "destrabe":
+      encabezado = `✅ La federación destrabó y aprobó el ${tipoLabel} de ${datos.jugador} (${datos.clubOrigen} → ${datos.clubDestino}). Ahora debe firmar el jugador.`;
+      break;
+    default:
+      encabezado = `✅ ${datos.clubOrigen} APROBÓ el ${tipoLabel} de ${datos.jugador} hacia ${datos.clubDestino}. Ahora debe firmar el jugador.`;
+      break;
+  }
+
+  const lineas: string[] = [
+    encabezado,
+    `Link de firma online (vigente por ${venceHoras} hs): ${url}`,
+    "Compartile este enlace al jugador (o a su madre/padre/tutor si es menor) para completar la firma digital y avanzar a la auditoría final.",
+  ];
+
+  if (datos.deuda && datos.deuda.monto > 0) {
+    const montoTexto = `$${datos.deuda.monto.toLocaleString("es-AR")}`;
+    lineas.push(
+      datos.deuda.modo === "cobrar"
+        ? `Nota de deuda: ${datos.clubOrigen} declaró una deuda de ${montoTexto} que tu club abonará junto con el pase.`
+        : `Nota de deuda: ${datos.clubOrigen} declaró una deuda de ${montoTexto} que BLOQUEA el cierre del pase hasta que se salde.`
+    );
+  }
+
+  return lineas.join("\n");
+}
+
+/** Texto oficial del aviso enviado a Administración con el mismo link directo de firma. */
+export function construirMensajeLinkFirmaAdmin(
+  datos: DatosNotificacionLinkFirma
+): string {
+  const url = construirUrlFirmaPase(datos.firmaToken, datos.origin);
+  const tipoLabel = datos.tipoPase === "prestamo" ? "préstamo" : "pase definitivo";
+  const venceHoras = datos.venceHoras ?? HORAS_VIGENCIA_FIRMA;
+
+  let encabezado: string;
+  switch (datos.motivo) {
+    case "regeneracion":
+      encabezado = `🔗 [LINK DE FIRMA — ADMINISTRACIÓN] Se regeneró el link de firma online para el ${tipoLabel} de ${datos.jugador} (${datos.clubOrigen} → ${datos.clubDestino}).`;
+      break;
+    case "recordatorio":
+      encabezado = `⏰ [LINK DE FIRMA — ADMINISTRACIÓN] Se reenvió el recordatorio con el link de firma para el ${tipoLabel} de ${datos.jugador} (${datos.clubOrigen} → ${datos.clubDestino}).`;
+      break;
+    case "destrabe":
+      encabezado = `✅ [LINK DE FIRMA — ADMINISTRACIÓN] Se destrabó el ${tipoLabel} de ${datos.jugador} (${datos.clubOrigen} → ${datos.clubDestino}) hacia instancia de firma del jugador.`;
+      break;
+    default:
+      encabezado = `📨 [LINK DE FIRMA — ADMINISTRACIÓN] ${datos.clubOrigen} APROBÓ el ${tipoLabel} de ${datos.jugador} hacia ${datos.clubDestino} y quedó habilitada la firma online del jugador.`;
+      break;
+  }
+
+  const lineas: string[] = [
+    encabezado,
+    `Link de firma online (vigente por ${venceHoras} hs): ${url}`,
+    `El enlace también fue enviado por Mensajería al club destino (${datos.clubDestino}).`,
+  ];
+
+  if (datos.deuda && datos.deuda.monto > 0) {
+    const montoTexto = `$${datos.deuda.monto.toLocaleString("es-AR")}`;
+    lineas.push(
+      datos.deuda.modo === "cobrar"
+        ? `Deuda declarada (modo cobrar): ${montoTexto}.`
+        : `Deuda declarada (modo BLOQUEANTE): ${montoTexto}.`
+    );
+  }
+
+  return lineas.join("\n");
 }

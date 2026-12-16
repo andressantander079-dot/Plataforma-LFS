@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { LogIn, ShieldAlert, Sparkles } from "lucide-react";
+import { LogIn, ShieldAlert, Lightbulb } from "lucide-react";
 import { createLfsClient } from "@/lib/infrastructure/supabase/client";
 
 export default function LoginPage() {
@@ -132,7 +132,7 @@ export default function LoginPage() {
 
         {/* Tip Informativo */}
         <div className="p-3 bg-slate-50 border border-slate-100 rounded-2xl text-[10px] text-slate-500 flex items-start gap-2 leading-relaxed">
-          <Sparkles className="w-4 h-4 text-[#F97316] shrink-0" />
+          <Lightbulb className="w-4 h-4 text-[#F97316] shrink-0" />
           <span>**Sugerencia de prueba:** Use `admin@lfs.com` para panel de Administración, `arbitro@lfs.com` para Árbitros o `club@lfs.com` para Clubes.</span>
         </div>
       </div>

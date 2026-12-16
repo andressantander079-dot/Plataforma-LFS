@@ -26,13 +26,17 @@ export function ModalSponsor({
   onGuardar,
   onCerrar,
 }: ModalSponsorProps) {
-  const [name, setName] = useState("");
-  const [logoUrl, setLogoUrl] = useState("");
-  const [websiteUrl, setWebsiteUrl] = useState("");
-  const [tier, setTier] = useState<"main" | "platino" | "oro" | "plata" | "bronce" | "partner">("oro");
-  const [displayLocations, setDisplayLocations] = useState<string[]>(["home", "fixture", "footer"]);
-  const [active, setActive] = useState(true);
-  const [orderIndex, setOrderIndex] = useState(0);
+  const [name, setName] = useState(sponsorAEditar?.name ?? "");
+  const [logoUrl, setLogoUrl] = useState(sponsorAEditar?.logo_url ?? "");
+  const [websiteUrl, setWebsiteUrl] = useState(sponsorAEditar?.website_url ?? "");
+  const [tier, setTier] = useState<"main" | "platino" | "oro" | "plata" | "bronce" | "partner">(
+    sponsorAEditar?.tier ?? "oro"
+  );
+  const [displayLocations, setDisplayLocations] = useState<string[]>(
+    sponsorAEditar?.display_locations ?? ["home", "fixture", "footer"]
+  );
+  const [active, setActive] = useState(sponsorAEditar?.active ?? true);
+  const [orderIndex, setOrderIndex] = useState(sponsorAEditar?.order_index ?? 0);
 
   const [isUploading, setIsUploading] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -48,7 +52,10 @@ export function ModalSponsor({
     { id: "footer", label: "Pie de Página Institucional" },
   ];
 
-  useEffect(() => {
+  const syncKey = `${isOpen ? 1 : 0}:${sponsorAEditar?.id ?? ""}`;
+  const [prevSyncKey, setPrevSyncKey] = useState(syncKey);
+  if (prevSyncKey !== syncKey) {
+    setPrevSyncKey(syncKey);
     if (sponsorAEditar) {
       setName(sponsorAEditar.name);
       setLogoUrl(sponsorAEditar.logo_url);
@@ -67,7 +74,7 @@ export function ModalSponsor({
       setOrderIndex(0);
     }
     setErrorMsg(null);
-  }, [sponsorAEditar, isOpen]);
+  }
 
   useEffect(() => {
     if (isOpen) {

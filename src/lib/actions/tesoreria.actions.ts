@@ -10,6 +10,7 @@ import {
   TIPOS_CARGO_MANUALES,
   CATEGORIAS_GASTO,
 } from "@/lib/core/tesoreria/money";
+import { estadoJugadorTrasSaldarCargo } from "@/lib/core/rules/jugadoresRules";
 
 /**
  * TESORERÍA LFS — Acciones de servidor (Paso 8A)
@@ -217,7 +218,19 @@ export async function anularCargo(chargeId: string, motivo: string) {
     .eq("charge_id", chargeId)
     .eq("status", "pendiente");
 
+  // Si estaba vinculado a la inscripción de un jugador, desvincularlo para permitir recálculo/nuevo cargo
+  try {
+    await supabase
+      .from("players")
+      .update({ inscripcion_charge_id: null })
+      .eq("inscripcion_charge_id", chargeId);
+  } catch {
+    // tolerante si la columna todavía no existe
+  }
+
   revalidarTesoreria();
+  revalidatePath("/admin/tramites");
+  revalidatePath("/club/planteles");
   return { ok: true };
 }
 
@@ -320,11 +333,20 @@ export async function subirComprobantePago(formData: FormData) {
 
 /** Recalcula el estado del cargo según sus pagos aprobados. */
 async function recalcularEstadoCargo(supabase: SupabaseLfs, chargeId: string) {
-  const { data: cargo } = await supabase
+  const { data: cargoInit, error: errCargo } = await supabase
     .from("treasury_charges")
-    .select("monto, fecha_vencimiento, status")
+    .select("monto, fecha_vencimiento, status, tipo, player_id")
     .eq("id", chargeId)
     .single();
+  let cargo = cargoInit;
+  if (errCargo) {
+    const fb = await supabase
+      .from("treasury_charges")
+      .select("monto, fecha_vencimiento, status, tipo")
+      .eq("id", chargeId)
+      .single();
+    cargo = fb.data ? { ...fb.data, player_id: null } : null;
+  }
   if (!cargo || cargo.status === "anulado") return;
 
   const settings = await obtenerSettings(supabase);
@@ -350,6 +372,31 @@ async function recalcularEstadoCargo(supabase: SupabaseLfs, chargeId: string) {
     .from("treasury_charges")
     .update({ status: nuevoStatus })
     .eq("id", chargeId);
+
+  // Si es una inscripción de jugador que saldó el 100% y estaba habilitado 'en_deuda',
+  // actualizar automáticamente su estado a 'activo'. (Nunca auto-habilita 'pendiente'.)
+  if (nuevoStatus === "pagado" && cargo.tipo === "inscripcion_jugador" && cargo.player_id) {
+    try {
+      const admin = createLfsAdminClient();
+      const { data: jugador } = await admin
+        .from("players")
+        .select("id, status")
+        .eq("id", cargo.player_id)
+        .maybeSingle();
+      const siguienteEstado = estadoJugadorTrasSaldarCargo(jugador?.status, estado.saldo);
+      if (siguienteEstado) {
+        await admin
+          .from("players")
+          .update({ status: siguienteEstado })
+          .eq("id", cargo.player_id);
+        revalidatePath("/admin/tramites");
+        revalidatePath("/club/planteles");
+        revalidatePath("/admin/equipos");
+      }
+    } catch {
+      // nunca frena la aprobación contable
+    }
+  }
 }
 
 /** Aprobar un pago: emite el recibo numerado y actualiza el cargo. */

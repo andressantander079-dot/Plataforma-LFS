@@ -35,6 +35,68 @@ export const MAX_SUSTITUCIONES_POR_SET = 6;
 export const MAX_TIEMPOS_POR_SET = 2;
 export const DURACION_TIEMPO_VOLEY_SEG = 30;
 export const DURACION_DESCANSO_SET_SEG = 180;
+export const MAX_DESTACADOS_PARTIDO = 4;
+
+export interface JugadorDestacadoPartido {
+  playerId: string;
+  teamId: string;
+  lado: LadoEquipo;
+  equipoNombre: string;
+  nombre: string;
+  numero: number;
+  fotoUrl?: string | null;
+  escudoUrl?: string | null;
+}
+
+export interface FirmasUnificadasPlanilla {
+  capHome: string | null;
+  capAway: string | null;
+  ref1: string | null;
+  ref2: string | null;
+  scorer: string | null;
+  dtHome: string | null;
+  dtAway: string | null;
+}
+
+/**
+ * Genera los sets reglamentarios 25-0 para un partido ganado por Walkover (W.O.)
+ * respetando Bo3 (2-0) o Bo5 (3-0).
+ */
+export function generarSetsWalkoverVoley(
+  formatoSets: FormatoSets,
+  ganador: LadoEquipo,
+  timestampIso?: string
+): SetVoley[] {
+  const setsObjetivo = Math.ceil(formatoSets / 2);
+  const ts = timestampIso ?? new Date().toISOString();
+  return Array.from({ length: setsObjetivo }, (_, i) => ({
+    numero: i + 1,
+    home: ganador === "home" ? 25 : 0,
+    away: ganador === "away" ? 25 : 0,
+    finalizado: true,
+    iniciadoAt: ts,
+    finalizadoAt: ts,
+    duracionMin: 0,
+  }));
+}
+
+/**
+ * Valida el nombre del Planillero/a: exige texto real de persona (solo letras,
+ * espacios, guiones o apóstrofes, sin dígitos ni símbolos), mínimo 2 caracteres.
+ */
+export function validarNombrePlanillero(nombre: string): { ok: boolean; error?: string } {
+  const limpio = nombre.trim();
+  if (limpio.length < 2) {
+    return { ok: false, error: "Ingresá el nombre completo del Planillero/a." };
+  }
+  if (!/^[\p{L}\s'.-]+$/u.test(limpio)) {
+    return {
+      ok: false,
+      error: "El nombre del Planillero/a debe contener únicamente letras (sin números ni símbolos).",
+    };
+  }
+  return { ok: true };
+}
 
 export interface JugadorCanchaVoley {
   id: string;
@@ -52,7 +114,54 @@ export interface SetVoley {
   home: number;
   away: number;
   finalizado: boolean;
+  iniciadoAt?: string | null;
+  finalizadoAt?: string | null;
+  duracionMin?: number | null;
 }
+
+export type GanadorVoley = "local" | "visitante";
+
+export interface RegistroSancionVoley {
+  id: string;
+  setNumber: number;
+  teamId: string;
+  equipoNombre?: string;
+  lado?: LadoEquipo;
+  playerId: string | null;
+  jugadorNombre: string;
+  jugadorNumero?: number | null;
+  sancion: TipoSancionFivb;
+  scoreHome: number;
+  scoreAway: number;
+  marcador: string;
+  createdAt: string;
+}
+
+export const ETIQUETA_SANCION_FIVB: Record<
+  TipoSancionFivb,
+  { titulo: string; codigo: string; descripcion: string }
+> = {
+  amarilla: {
+    titulo: "Tarjeta Amarilla (Advertencia)",
+    codigo: "A",
+    descripcion: "Amonestación formal sin pérdida de punto",
+  },
+  roja: {
+    titulo: "Tarjeta Roja (Castigo)",
+    codigo: "R",
+    descripcion: "Castigo: +1 punto y saque para el rival",
+  },
+  expulsion_set: {
+    titulo: "Expulsión del Set (A+R juntas)",
+    codigo: "E",
+    descripcion: "Expulsado del set en curso; debe ser sustituido",
+  },
+  descalificacion: {
+    titulo: "Descalificación (A+R separadas)",
+    codigo: "D",
+    descripcion: "Descalificado por el resto del partido",
+  },
+};
 
 export interface EventoPuntoVoley {
   id: string;
@@ -124,6 +233,170 @@ export function partidoTieneGanador(sets: SetVoley[], formatoSets: FormatoSets):
   if (home >= objetivo) return "home";
   if (away >= objetivo) return "away";
   return null;
+}
+
+/**
+ * Calcula duración en minutos entre dos timestamps ISO.
+ * Devuelve mínimo 1 minuto cuando el intervalo es válido (>= 0 ms) y null si faltan datos o es inválido.
+ */
+export function calcularDuracionMinutos(
+  iniciadoAt: string | null | undefined,
+  finalizadoAt: string | null | undefined
+): number | null {
+  if (!iniciadoAt || !finalizadoAt) return null;
+  const inicioMs = Date.parse(iniciadoAt);
+  const finMs = Date.parse(finalizadoAt);
+  if (!Number.isFinite(inicioMs) || !Number.isFinite(finMs) || finMs < inicioMs) {
+    return null;
+  }
+  return Math.max(1, Math.round((finMs - inicioMs) / 60000));
+}
+
+export interface EvaluacionCierreSetVoley {
+  setListoParaCerrar: boolean;
+  ganadorSet: GanadorVoley | null;
+  cierraPartido: boolean;
+  ganadorPartido: GanadorVoley | null;
+  setsLocalProyectado: number;
+  setsVisitanteProyectado: number;
+  etiquetaBotonCierre: string;
+  puntajeObjetivo: number;
+  esTieBreak: boolean;
+}
+
+/**
+ * Evalúa el estado de cierre del set actual y determina si al confirmarlo
+ * se define el partido (ej. 2-0 o 2-1 en Bo3; 3-0, 3-1 o 3-2 en Bo5).
+ */
+export function evaluarCierreSetVoley(params: {
+  setsGanadosLocalPrevios: number;
+  setsGanadosVisitantePrevios: number;
+  bestOfSets: FormatoSets;
+  setNumeroActual: number;
+  puntosLocalActual: number;
+  puntosVisitanteActual: number;
+}): EvaluacionCierreSetVoley {
+  const {
+    setsGanadosLocalPrevios,
+    setsGanadosVisitantePrevios,
+    bestOfSets,
+    setNumeroActual,
+    puntosLocalActual,
+    puntosVisitanteActual,
+  } = params;
+
+  const setNumSeguro = Math.max(1, Math.min(bestOfSets, Math.trunc(setNumeroActual)));
+  const setIndex0 = setNumSeguro - 1;
+  const puntajeObjetivo = puntajeObjetivoSet(setIndex0, bestOfSets);
+  const esTieBreak = esSetDecisivo(setIndex0, bestOfSets);
+  const setListoParaCerrar = puedeCerrarSetVoley(
+    puntosLocalActual,
+    puntosVisitanteActual,
+    setIndex0,
+    bestOfSets
+  );
+
+  const ganadorSet: GanadorVoley | null = !setListoParaCerrar
+    ? null
+    : puntosLocalActual > puntosVisitanteActual
+      ? "local"
+      : "visitante";
+
+  const setsLocalProyectado = setsGanadosLocalPrevios + (ganadorSet === "local" ? 1 : 0);
+  const setsVisitanteProyectado = setsGanadosVisitantePrevios + (ganadorSet === "visitante" ? 1 : 0);
+
+  const objetivoSets = setsParaGanar(bestOfSets);
+  let ganadorPartido: GanadorVoley | null = null;
+  if (setsLocalProyectado >= objetivoSets) {
+    ganadorPartido = "local";
+  } else if (setsVisitanteProyectado >= objetivoSets) {
+    ganadorPartido = "visitante";
+  }
+
+  const cierraPartido =
+    setListoParaCerrar && (ganadorPartido !== null || setNumSeguro >= bestOfSets);
+
+  const etiquetaBotonCierre = cierraPartido
+    ? `CERRAR SET ${setNumSeguro} Y PLANILLA`
+    : `CERRAR SET ${setNumSeguro}`;
+
+  return {
+    setListoParaCerrar,
+    ganadorSet,
+    cierraPartido,
+    ganadorPartido,
+    setsLocalProyectado,
+    setsVisitanteProyectado,
+    etiquetaBotonCierre,
+    puntajeObjetivo,
+    esTieBreak,
+  };
+}
+
+export interface EstadoConvocatoriasVoley {
+  localConfirmada: boolean;
+  visitanteConfirmada: boolean;
+  ambasConfirmadas: boolean;
+  resueltoOperativamente: boolean;
+  faltantes: LadoEquipo[];
+  detalle: string;
+}
+
+/**
+ * Evalúa si las convocatorias están verificadas sin quedar trabadas en "pendiente"
+ * cuando el partido ya arrancó, finalizó o ambos equipos ya cargaron sus 6 titulares R5.
+ */
+export function evaluarEstadoConvocatoriasVoley(params: {
+  confirmadaLocal: string | boolean | null | undefined;
+  confirmadaVisitante: string | boolean | null | undefined;
+  titularesLocalCount: number;
+  titularesVisitanteCount: number;
+  partidoEnVivo: boolean;
+  partidoFinalizado: boolean;
+  nombreLocal?: string;
+  nombreVisitante?: string;
+}): EstadoConvocatoriasVoley {
+  const clubLocalOk = Boolean(params.confirmadaLocal);
+  const clubVisitanteOk = Boolean(params.confirmadaVisitante);
+  const r5LocalOk = params.titularesLocalCount >= TITULARES_VOLEY;
+  const r5VisitanteOk = params.titularesVisitanteCount >= TITULARES_VOLEY;
+  const enJuegoOFinalizado = params.partidoEnVivo || params.partidoFinalizado;
+
+  const localConfirmada = clubLocalOk || enJuegoOFinalizado || r5LocalOk;
+  const visitanteConfirmada = clubVisitanteOk || enJuegoOFinalizado || r5VisitanteOk;
+  const ambasConfirmadas = localConfirmada && visitanteConfirmada;
+  const resueltoOperativamente = ambasConfirmadas && (!clubLocalOk || !clubVisitanteOk);
+
+  const faltantes: LadoEquipo[] = [];
+  if (!localConfirmada) faltantes.push("home");
+  if (!visitanteConfirmada) faltantes.push("away");
+
+  let detalle: string;
+  if (clubLocalOk && clubVisitanteOk) {
+    detalle = "Ambos clubes confirmaron su lista oficial";
+  } else if (ambasConfirmadas) {
+    if (params.partidoFinalizado) {
+      detalle = "Convocatorias validadas (partido finalizado)";
+    } else if (params.partidoEnVivo) {
+      detalle = "Convocatorias validadas en mesa (partido en vivo)";
+    } else {
+      detalle = "6 titulares cargados en ambos equipos (validado en mesa)";
+    }
+  } else {
+    const nombresFaltantes: string[] = [];
+    if (!localConfirmada) nombresFaltantes.push(params.nombreLocal || "Local");
+    if (!visitanteConfirmada) nombresFaltantes.push(params.nombreVisitante || "Visitante");
+    detalle = `Pendiente: ${nombresFaltantes.join(" y ")}`;
+  }
+
+  return {
+    localConfirmada,
+    visitanteConfirmada,
+    ambasConfirmadas,
+    resueltoOperativamente,
+    faltantes,
+    detalle,
+  };
 }
 
 // ---------------------------------------------------------------------------

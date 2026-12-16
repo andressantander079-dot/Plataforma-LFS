@@ -1,11 +1,18 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { headers } from "next/headers";
 import { createLfsServerClient } from "@/lib/infrastructure/supabase/server";
 import { createLfsAdminClient } from "@/lib/infrastructure/supabase/admin";
 import {
   esEstadoTerminal,
   fechaRetornoValida,
+  isCredentialActive,
+  HORAS_VIGENCIA_FIRMA,
+  construirMetadataLinkFirma,
+  construirMensajeLinkFirmaClubDestino,
+  construirMensajeLinkFirmaAdmin,
+  type MotivoEnvioLinkFirma,
   type TipoPase,
   type ActionResponse,
   IdSchema,
@@ -13,10 +20,6 @@ import {
   RangoCategoriaSchema,
   TransferFeeInputSchema,
   TransferWindowInputSchema,
-  type PaseSettingsInput,
-  type RangoCategoriaInput,
-  type TransferFeeInput,
-  type TransferWindowInput,
 } from "@/lib/core/rules/pasesRules";
 import {
   calcularRecargoRescision,
@@ -81,7 +84,7 @@ async function requireClubPases() {
   return { supabase, user, clubId: profile.club_id as string | null };
 }
 
-function revalidarPases() {
+function revalidarPases(transferId?: string) {
   revalidatePath("/admin/tramites");
   revalidatePath("/club/tramites");
   revalidatePath("/club/dashboard");
@@ -89,13 +92,67 @@ function revalidarPases() {
   revalidatePath("/admin/equipos");
   revalidatePath("/admin/planteles");
   revalidatePath("/transferencias");
+  revalidatePath("/admin/mensajeria");
+  revalidatePath("/club/mensajeria");
+  if (transferId) {
+    revalidatePath(`/admin/tramites/pases/${transferId}`);
+    revalidatePath(`/club/tramites/pase/${transferId}`);
+  }
 }
 
-/** Aviso automático por la mensajería interna (nunca rompe el trámite). */
-async function notificarClub(clubId: string | null, texto: string, senderId: string) {
-  if (!clubId) return;
+/** Resuelve el origin público del sitio para armar links completos desde Server Actions. */
+async function resolverOrigenSitio(): Promise<string | null> {
+  const envUrl =
+    process.env.NEXT_PUBLIC_SITE_URL?.trim() ||
+    process.env.NEXT_PUBLIC_APP_URL?.trim() ||
+    (process.env.VERCEL_URL?.trim() ? `https://${process.env.VERCEL_URL.trim()}` : "");
+
+  try {
+    const h = await headers();
+    const originHeader = h.get("origin")?.trim();
+    if (originHeader && /^https?:\/\/[^/\s]+/i.test(originHeader) && !originHeader.includes("0.0.0.0")) {
+      return originHeader.replace(/\/+$/, "");
+    }
+    const host = (h.get("x-forwarded-host") ?? h.get("host"))?.trim();
+    if (host && !host.startsWith("0.0.0.0")) {
+      const proto =
+        h.get("x-forwarded-proto")?.split(",")[0]?.trim() ||
+        (host.startsWith("localhost") || host.startsWith("127.0.0.1") ? "http" : "https");
+      return `${proto}://${host}`.replace(/\/+$/, "");
+    }
+  } catch {
+    // Fuera de request HTTP (ej. cron/test): caer a variables de entorno
+  }
+
+  return envUrl ? envUrl.replace(/\/+$/, "") : null;
+}
+
+/** Obtiene un sender_id con rol admin para que los clubes reciban avisos como entrantes de la liga. */
+async function obtenerAdminSenderId(
+  admin: ReturnType<typeof createLfsAdminClient>,
+  fallbackUserId: string
+): Promise<string> {
+  const { data: adminLiga } = await admin
+    .from("profiles")
+    .select("id")
+    .eq("role", "admin")
+    .limit(1)
+    .maybeSingle();
+  return (adminLiga?.id as string | undefined) ?? fallbackUserId;
+}
+
+/** Aviso automático por la mensajería interna (actualiza last_message_at y soporta metadata). */
+async function notificarClub(
+  clubId: string | null,
+  texto: string,
+  senderId: string,
+  metadata?: Record<string, unknown>
+): Promise<boolean> {
+  if (!clubId || !senderId) return false;
   try {
     const admin = createLfsAdminClient();
+    const ahoraIso = new Date().toISOString();
+
     let { data: conv } = await admin
       .from("conversations")
       .select("id")
@@ -104,19 +161,53 @@ async function notificarClub(clubId: string | null, texto: string, senderId: str
     if (!conv) {
       const { data: nueva } = await admin
         .from("conversations")
-        .insert({ club_id: clubId, last_message_at: new Date().toISOString() })
+        .insert({ club_id: clubId, last_message_at: ahoraIso })
         .select("id")
         .single();
       conv = nueva;
+      if (!conv) {
+        const { data: relectura } = await admin
+          .from("conversations")
+          .select("id")
+          .eq("club_id", clubId)
+          .maybeSingle();
+        conv = relectura;
+      }
     }
-    if (!conv) return;
-    await admin.from("messages").insert({
+    if (!conv) return false;
+
+    const payload: Record<string, unknown> = {
       conversation_id: conv.id,
       sender_id: senderId,
       body: texto,
-    });
+    };
+    if (metadata && Object.keys(metadata).length > 0) {
+      payload.metadata = metadata;
+    }
+
+    let { error: errorInsert } = await admin.from("messages").insert(payload);
+
+    // Fallback defensivo si una base antigua no tuviera columna metadata
+    if (errorInsert && payload.metadata) {
+      const { error: errorSinMeta } = await admin.from("messages").insert({
+        conversation_id: conv.id,
+        sender_id: senderId,
+        body: texto,
+      });
+      errorInsert = errorSinMeta;
+    }
+
+    if (errorInsert) return false;
+
+    await admin
+      .from("conversations")
+      .update({ last_message_at: ahoraIso })
+      .eq("id", conv.id);
+
+    return true;
   } catch {
     // silencioso: el aviso es un plus, el trámite manda
+    return false;
   }
 }
 
@@ -129,6 +220,7 @@ interface PaseRow {
   tipo_pase: string;
   fecha_retorno: string | null;
   competition_id: string | null;
+  approved_at: string | null;
   deuda_monto: number | null;
   deuda_modo: string | null;
   deuda_descripcion: string | null;
@@ -141,7 +233,7 @@ async function obtenerPase(supabase: SupabaseLfs, id: string): Promise<PaseRow |
   const { data } = await supabase
     .from("transfers")
     .select(
-      "id, player_id, from_club_id, to_club_id, status, tipo_pase, fecha_retorno, competition_id, deuda_monto, deuda_modo, deuda_descripcion, deuda_saldada, metadata, players(first_name, last_name, dni)"
+      "id, player_id, from_club_id, to_club_id, status, tipo_pase, fecha_retorno, competition_id, approved_at, deuda_monto, deuda_modo, deuda_descripcion, deuda_saldada, metadata, players(first_name, last_name, dni)"
     )
     .eq("id", id)
     .single();
@@ -155,6 +247,94 @@ function nombreJugador(p: PaseRow): string {
 
 function nombreTipoPase(tipo: string): string {
   return tipo === "prestamo" ? "préstamo" : "pase definitivo";
+}
+
+/**
+ * Envía el link de firma online del jugador por Mensajería interna:
+ *  1) Al club de destino (pase.to_club_id) con remitente admin → le llega como
+ *     entrante sin leer en `/club/mensajeria` y queda arriba en `/admin/mensajeria`.
+ *  2) Cuando quien aprueba es un club (no admin), también envía el aviso con el
+ *     mismo link en la conversación de ese club con remitente del delegado →
+ *     Administración recibe alerta de mensaje sin leer en `/admin/mensajeria`.
+ * Nunca duplica mensajes dentro de la misma conversación.
+ */
+async function notificarLinkFirmaPase(params: {
+  transferId: string;
+  firmaToken: string;
+  pase: PaseRow;
+  actorUserId: string;
+  actorEsAdmin: boolean;
+  motivo: MotivoEnvioLinkFirma;
+  deuda?: DeudaDeclarada | null;
+}) {
+  const { transferId, firmaToken, pase, actorUserId, actorEsAdmin, motivo, deuda } = params;
+  if (!firmaToken.trim()) return;
+
+  try {
+    const admin = createLfsAdminClient();
+    const clubIds = [pase.from_club_id, pase.to_club_id].filter(Boolean) as string[];
+
+    const [{ data: clubes }, jugadorDb, origin] = await Promise.all([
+      clubIds.length > 0
+        ? admin.from("clubs").select("id, name").in("id", clubIds)
+        : Promise.resolve({ data: [] as Array<{ id: string; name: string }> }),
+      pase.players
+        ? Promise.resolve(pase.players)
+        : admin
+            .from("players")
+            .select("first_name, last_name, dni")
+            .eq("id", pase.player_id)
+            .maybeSingle()
+            .then((r) => (r.data as { first_name: string; last_name: string; dni: string } | null) ?? null),
+      resolverOrigenSitio(),
+    ]);
+
+    const clubOrigen =
+      clubes?.find((c) => c.id === pase.from_club_id)?.name ?? "Jugador libre";
+    const clubDestino =
+      clubes?.find((c) => c.id === pase.to_club_id)?.name ?? "Club destino";
+    const jugador = jugadorDb
+      ? `${jugadorDb.last_name}, ${jugadorDb.first_name}`
+      : nombreJugador(pase);
+
+    const datosNotif = {
+      transferId,
+      firmaToken,
+      origin,
+      jugador,
+      clubOrigen,
+      clubDestino,
+      tipoPase: pase.tipo_pase,
+      venceHoras: HORAS_VIGENCIA_FIRMA,
+      motivo,
+      deuda: deuda ?? null,
+    };
+
+    const metadata = construirMetadataLinkFirma(datosNotif) as unknown as Record<string, unknown>;
+    const textoClubDestino = construirMensajeLinkFirmaClubDestino(datosNotif);
+    const textoAdmin = construirMensajeLinkFirmaAdmin(datosNotif);
+
+    const adminSenderId = actorEsAdmin
+      ? actorUserId
+      : await obtenerAdminSenderId(admin, actorUserId);
+
+    // 1) Club de destino: remitente admin (entrante sin leer para el club destino
+    //    en /club/mensajeria y visible arriba en /admin/mensajeria)
+    if (pase.to_club_id) {
+      await notificarClub(pase.to_club_id, textoClubDestino, adminSenderId, metadata);
+    }
+
+    // 2) Administración: cuando actuó un club (no admin), avisamos en la conversación
+    //    del club emisor con sender_id del delegado para disparar alerta de no leído
+    //    en /admin/mensajeria sin duplicar en la conversación del club destino.
+    if (!actorEsAdmin && pase.from_club_id && pase.from_club_id !== pase.to_club_id) {
+      await notificarClub(pase.from_club_id, textoAdmin, actorUserId, metadata);
+    } else if (!pase.to_club_id && pase.from_club_id) {
+      await notificarClub(pase.from_club_id, textoAdmin, adminSenderId, metadata);
+    }
+  } catch {
+    // best-effort: nunca corta el trámite de pase
+  }
 }
 
 // ============================================================================
@@ -301,7 +481,7 @@ export async function aprobarRevisionPase(transferId: string) {
     user.id
   );
 
-  revalidarPases();
+  revalidarPases(transferId);
   return { ok: true };
 }
 
@@ -360,7 +540,8 @@ export async function decidirPaseOrigen(
   transferId: string,
   aprobar: boolean,
   motivo?: string,
-  deuda?: DeudaDeclarada | null
+  deuda?: DeudaDeclarada | null,
+  origenAccion: "dictamen" | "destrabe" = "dictamen"
 ) {
   const { supabase, user, clubId } = await requireClubPases();
 
@@ -380,6 +561,8 @@ export async function decidirPaseOrigen(
     return { error: "Solo el club de origen puede dictaminar este pase." };
   }
 
+  const admin = createLfsAdminClient();
+
   if (aprobar) {
     // Validar la deuda declarada (si hay)
     let deudaLimpia: DeudaDeclarada | null = null;
@@ -394,50 +577,76 @@ export async function decidirPaseOrigen(
       };
     }
 
-    // ¿La liga exige firma online del jugador? (Paso 15: configurable)
-    const { data: settingsPase } = await supabase
+    // ¿La liga exige firma online del jugador? (Paso 15: configurable, lectura con admin para evitar RLS)
+    const { data: settingsPase } = await admin
       .from("pase_settings")
       .select("firma_obligatoria")
       .eq("id", 1)
-      .single();
+      .maybeSingle();
     const firmaObligatoria =
-      (settingsPase as { firma_obligatoria?: boolean } | null)?.firma_obligatoria ?? true;
+      (settingsPase as { firma_obligatoria?: boolean } | null)?.firma_obligatoria !== false;
 
+    const ahoraIso = new Date().toISOString();
     const token = firmaObligatoria ? crypto.randomUUID() : null;
-    const { error } = await supabase
+    const nuevaMetadata: Record<string, unknown> = {
+      ...(pase.metadata ?? {}),
+      dictamen_at: ahoraIso,
+    };
+    if (firmaObligatoria && token) {
+      nuevaMetadata.firma_token = token;
+    }
+
+    const { error } = await admin
       .from("transfers")
       .update({
         status: firmaObligatoria ? "5_PLAYER_SIGNATURE" : "6_FINAL_AUDIT",
-        approved_at: new Date().toISOString(),
+        approved_at: ahoraIso,
         deuda_monto: deudaLimpia ? deudaLimpia.monto : null,
         deuda_modo: deudaLimpia ? deudaLimpia.modo : null,
         deuda_descripcion: deudaLimpia?.descripcion ?? null,
-        metadata: firmaObligatoria
-          ? { ...pase.metadata, firma_token: token }
-          : pase.metadata,
+        metadata: nuevaMetadata,
       })
       .eq("id", transferId);
     if (error) return { error: "No se pudo aprobar el pase." };
 
-    let texto = firmaObligatoria
-      ? `✅ Tu club de origen APROBÓ el ${nombreTipoPase(pase.tipo_pase)} de ${nombreJugador(pase)}. Ahora tiene que firmar el jugador: entrá a Trámites y compartile el link de firma (dura 72 hs).`
-      : `✅ Tu club de origen APROBÓ el ${nombreTipoPase(pase.tipo_pase)} de ${nombreJugador(pase)}. La liga no exige firma online: el pase ya está en la auditoría final de la federación.`;
-    if (deudaLimpia) {
-      texto +=
-        deudaLimpia.modo === "cobrar"
-          ? ` El club de origen declaró una deuda de $${deudaLimpia.monto.toLocaleString("es-AR")} que tu club paga junto con el pase.`
-          : ` El club de origen declaró una deuda de $${deudaLimpia.monto.toLocaleString("es-AR")} que BLOQUEA el pase hasta que se salde.`;
+    if (firmaObligatoria && token) {
+      await notificarLinkFirmaPase({
+        transferId,
+        firmaToken: token,
+        pase,
+        actorUserId: user.id,
+        actorEsAdmin: esAdmin,
+        motivo: esAdmin && origenAccion === "destrabe" ? "destrabe" : "aprobacion",
+        deuda: deudaLimpia,
+      });
+    } else {
+      let texto = `✅ El club de origen APROBÓ el ${nombreTipoPase(pase.tipo_pase)} de ${nombreJugador(pase)}. La liga no exige firma online: el pase ya está en la auditoría final de la federación.`;
+      if (deudaLimpia) {
+        texto +=
+          deudaLimpia.modo === "cobrar"
+            ? ` El club de origen declaró una deuda de $${deudaLimpia.monto.toLocaleString("es-AR")} que tu club paga junto con el pase.`
+            : ` El club de origen declaró una deuda de $${deudaLimpia.monto.toLocaleString("es-AR")} que BLOQUEA el pase hasta que se salde.`;
+      }
+      const adminSenderId = esAdmin
+        ? user.id
+        : await obtenerAdminSenderId(admin, user.id);
+      await notificarClub(pase.to_club_id, texto, adminSenderId);
+      if (!esAdmin && pase.from_club_id && pase.from_club_id !== pase.to_club_id) {
+        await notificarClub(
+          pase.from_club_id,
+          `📨 [PASE APROBADO — AUDITORÍA FINAL] Se aprobó el ${nombreTipoPase(pase.tipo_pase)} de ${nombreJugador(pase)} (sin firma online obligatoria). Listo para auditoría final de Administración.`,
+          user.id
+        );
+      }
     }
-
-    await notificarClub(pase.to_club_id, texto, user.id);
   } else {
     if (!motivo?.trim()) return { error: "Para rechazar, el motivo es obligatorio." };
-    const { error } = await supabase
+    const { error } = await admin
       .from("transfers")
       .update({
         status: "8_RECHAZADO",
         metadata: {
-          ...pase.metadata,
+          ...(pase.metadata ?? {}),
           rechazo_motivo: motivo.trim(),
           rechazado_por: "club_origen",
           rechazado_at: new Date().toISOString(),
@@ -446,14 +655,17 @@ export async function decidirPaseOrigen(
       .eq("id", transferId);
     if (error) return { error: "No se pudo rechazar el pase." };
 
-    await notificarClub(
-      pase.to_club_id,
-      `❌ El club de origen RECHAZÓ el pase de ${nombreJugador(pase)}. Motivo: ${motivo.trim()}`,
-      user.id
-    );
+    const adminSenderId = esAdmin
+      ? user.id
+      : await obtenerAdminSenderId(admin, user.id);
+    const textoRechazo = `❌ El club de origen RECHAZÓ el pase de ${nombreJugador(pase)}. Motivo: ${motivo.trim()}`;
+    await notificarClub(pase.to_club_id, textoRechazo, adminSenderId);
+    if (!esAdmin && pase.from_club_id && pase.from_club_id !== pase.to_club_id) {
+      await notificarClub(pase.from_club_id, textoRechazo, user.id);
+    }
   }
 
-  revalidarPases();
+  revalidarPases(transferId);
   return { ok: true };
 }
 
@@ -527,25 +739,78 @@ export async function regenerarLinkFirma(transferId: string) {
     return { error: "Este pase no está esperando la firma." };
   }
 
+  const admin = createLfsAdminClient();
   const token = crypto.randomUUID();
-  const { error } = await supabase
+  const { error } = await admin
     .from("transfers")
     .update({
       approved_at: new Date().toISOString(),
-      metadata: { ...pase.metadata, firma_token: token },
+      metadata: { ...(pase.metadata ?? {}), firma_token: token },
     })
     .eq("id", transferId);
 
   if (error) return { error: "No se pudo regenerar el link." };
 
-  await notificarClub(
-    pase.to_club_id,
-    `🔗 Se generó un link NUEVO de firma para el pase de ${nombreJugador(pase)}. Entrá a Trámites y compartíselo al jugador (dura 72 hs).`,
-    user.id
-  );
+  await notificarLinkFirmaPase({
+    transferId,
+    firmaToken: token,
+    pase,
+    actorUserId: user.id,
+    actorEsAdmin: true,
+    motivo: "regeneracion",
+  });
 
-  revalidarPases();
-  return { ok: true };
+  revalidarPases(transferId);
+  return { ok: true, token };
+}
+
+/**
+ * Reenvía por Mensajería el link de firma vigente al club destino (y visible en
+ * `/admin/mensajeria`). Si el token faltaba o venció, genera uno nuevo antes de enviar.
+ */
+export async function reenviarLinkFirmaPase(transferId: string) {
+  const { supabase, user } = await requireAdminPases();
+
+  const pase = await obtenerPase(supabase, transferId);
+  if (!pase) return { error: "El pase no existe." };
+  if (pase.status !== "5_PLAYER_SIGNATURE") {
+    return { error: "Este pase no está esperando la firma." };
+  }
+
+  const tokenExistente =
+    typeof pase.metadata?.firma_token === "string" && pase.metadata.firma_token.trim()
+      ? pase.metadata.firma_token.trim()
+      : null;
+  const sigueVigente =
+    Boolean(tokenExistente) &&
+    Boolean(pase.approved_at) &&
+    isCredentialActive(pase.approved_at as string, HORAS_VIGENCIA_FIRMA);
+
+  let token = tokenExistente;
+  if (!sigueVigente || !token) {
+    token = crypto.randomUUID();
+    const admin = createLfsAdminClient();
+    const { error } = await admin
+      .from("transfers")
+      .update({
+        approved_at: new Date().toISOString(),
+        metadata: { ...(pase.metadata ?? {}), firma_token: token },
+      })
+      .eq("id", transferId);
+    if (error) return { error: "No se pudo generar el link de firma para el recordatorio." };
+  }
+
+  await notificarLinkFirmaPase({
+    transferId,
+    firmaToken: token,
+    pase,
+    actorUserId: user.id,
+    actorEsAdmin: true,
+    motivo: "recordatorio",
+  });
+
+  revalidarPases(transferId);
+  return { ok: true, token };
 }
 
 /**
@@ -1454,7 +1719,178 @@ export async function subirDocumentoPase(formData: FormData) {
   if (error) return { error: "Se subió el archivo pero no se pudo registrar." };
 
   revalidarPases();
+  revalidatePath(`/club/tramites/pase/${transferId}`);
+  revalidatePath(`/admin/tramites/pases/${transferId}`);
   return { ok: true };
+}
+
+/**
+ * Confirma y envía los datos y documentos cargados en un pase para que tanto
+ * el club contraparte (club destino u origen) como Administración sepan que
+ * la documentación ya está cargada correctamente y lista para revisar.
+ */
+export async function enviarDatosPase(transferId: string, nota?: string) {
+  const { supabase, user, clubId } = await requireClubPases();
+
+  const { data: profile } = await supabase
+    .from("profiles")
+    .select("role")
+    .eq("id", user.id)
+    .single();
+  const esAdmin = profile?.role === "admin";
+
+  const pase = await obtenerPase(supabase, transferId);
+  if (!pase) return { error: "El pase no existe." };
+  if (esEstadoTerminal(pase.status)) {
+    return { error: "Este pase ya terminó y no admite nuevos envíos." };
+  }
+
+  const esOrigen = Boolean(clubId && pase.from_club_id === clubId);
+  const esDestino = Boolean(clubId && pase.to_club_id === clubId);
+  if (!esAdmin && !esOrigen && !esDestino) {
+    return { error: "No tenés permisos para enviar datos en este pase." };
+  }
+
+  const admin = createLfsAdminClient();
+
+  const { count: cantidadDocs } = await admin
+    .from("transfer_documents")
+    .select("id", { count: "exact", head: true })
+    .eq("transfer_id", transferId);
+
+  const totalDocs = cantidadDocs ?? 0;
+  if (totalDocs === 0) {
+    return {
+      error: "Subí al menos un documento del pase antes de enviarlo.",
+    };
+  }
+
+  const clubIds = [pase.from_club_id, pase.to_club_id].filter(Boolean) as string[];
+  const { data: clubes } = await admin
+    .from("clubs")
+    .select("id, name")
+    .in("id", clubIds);
+
+  const nombreOrigen =
+    clubes?.find((c) => c.id === pase.from_club_id)?.name ?? "Jugador libre";
+  const nombreDestino =
+    clubes?.find((c) => c.id === pase.to_club_id)?.name ?? "Club destino";
+
+  const rolEmisor: "origen" | "destino" | "admin" = esAdmin
+    ? "admin"
+    : esOrigen
+      ? "origen"
+      : "destino";
+  const nombreEmisor = esAdmin
+    ? "Administración FVF"
+    : esOrigen
+      ? nombreOrigen
+      : nombreDestino;
+
+  const ahoraIso = new Date().toISOString();
+  const notaLimpia = nota?.trim().slice(0, 400) || null;
+  const envioActual = {
+    at: ahoraIso,
+    club_id: clubId,
+    club_nombre: nombreEmisor,
+    rol: rolEmisor,
+    user_id: user.id,
+    cantidad_documentos: totalDocs,
+    nota: notaLimpia,
+  };
+
+  const enviosPrevios = Array.isArray(pase.metadata?.envios_datos)
+    ? (pase.metadata.envios_datos as unknown[])
+    : [];
+
+  const { error: errorUpdate } = await admin
+    .from("transfers")
+    .update({
+      metadata: {
+        ...(pase.metadata ?? {}),
+        datos_enviados_at: ahoraIso,
+        datos_enviados_por: envioActual,
+        envios_datos: [...enviosPrevios, envioActual],
+      },
+    })
+    .eq("id", transferId);
+
+  if (errorUpdate) {
+    return { error: "No se pudo registrar el envío de los datos del pase." };
+  }
+
+  const docsLabel = `${totalDocs} documento${totalDocs === 1 ? "" : "s"}`;
+  const notaTexto = notaLimpia ? ` Observación: "${notaLimpia}".` : "";
+  const jugador = nombreJugador(pase);
+
+  // 1) Aviso a Administración en la conversación del club emisor (sender = delegado del club)
+  if (clubId) {
+    try {
+      await notificarClub(
+        clubId,
+        `📨 [PASE ENVIADO] ${nombreEmisor} confirmó que cargó los datos y ${docsLabel} para el pase de ${jugador} (${nombreOrigen} → ${nombreDestino}).${notaTexto} Listo para revisión de Administración.`,
+        user.id
+      );
+      await admin
+        .from("conversations")
+        .update({ last_message_at: ahoraIso })
+        .eq("club_id", clubId);
+    } catch {
+      // best-effort
+    }
+  }
+
+  // 2) Aviso oficial al otro club involucrado (club destino u origen)
+  const otroClubId = esOrigen ? pase.to_club_id : esDestino ? pase.from_club_id : null;
+  if (otroClubId) {
+    try {
+      const { data: adminLiga } = await admin
+        .from("profiles")
+        .select("id")
+        .eq("role", "admin")
+        .limit(1)
+        .maybeSingle();
+      const senderAviso = adminLiga?.id ?? user.id;
+      await notificarClub(
+        otroClubId,
+        `📨 Aviso de Pase — ${nombreEmisor} cargó y envió los datos y ${docsLabel} del pase de ${jugador} (${nombreOrigen} → ${nombreDestino}).${notaTexto} Administración ya fue notificada y podés revisar el trámite desde Trámites → Ver detalle.`,
+        senderAviso
+      );
+      await admin
+        .from("conversations")
+        .update({ last_message_at: ahoraIso })
+        .eq("club_id", otroClubId);
+    } catch {
+      // best-effort
+    }
+  }
+
+  // 3) Auditoría
+  try {
+    await admin.from("audit_logs").insert({
+      user_id: user.id,
+      action: "pase_datos_enviados",
+      module: "pases",
+      old_data: null,
+      new_data: {
+        transfer_id: transferId,
+        club_id: clubId,
+        club_nombre: nombreEmisor,
+        rol: rolEmisor,
+        cantidad_documentos: totalDocs,
+        nota: notaLimpia,
+      },
+    });
+  } catch {
+    // best-effort
+  }
+
+  revalidarPases();
+  revalidatePath(`/club/tramites/pase/${transferId}`);
+  revalidatePath(`/admin/tramites/pases/${transferId}`);
+  revalidatePath("/admin/mensajeria");
+  revalidatePath("/club/mensajeria");
+  return { ok: true, enviadoAt: ahoraIso };
 }
 
 export async function obtenerUrlDocumentoPase(path: string) {

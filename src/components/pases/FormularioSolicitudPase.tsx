@@ -35,6 +35,9 @@ export function FormularioSolicitudPase({
   const [jugador, setJugador] = useState<JugadorEncontrado | null>(null);
   const [tipo, setTipo] = useState<TipoPase>("definitivo");
   const [fechaRetorno, setFechaRetorno] = useState("");
+  const [minFechaRetorno] = useState(() =>
+    new Date(Date.now() + 86400000).toISOString().slice(0, 10)
+  );
   const [torneoId, setTorneoId] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [ok, setOk] = useState(false);
@@ -198,7 +201,7 @@ export function FormularioSolicitudPase({
                 <input
                   type="date"
                   value={fechaRetorno}
-                  min={new Date(Date.now() + 86400000).toISOString().slice(0, 10)}
+                  min={minFechaRetorno}
                   onChange={(e) => setFechaRetorno(e.target.value)}
                   className={CLASE_INPUT}
                 />

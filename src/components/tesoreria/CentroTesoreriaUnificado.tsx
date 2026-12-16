@@ -21,7 +21,6 @@ import {
   Landmark,
 } from "lucide-react";
 import {
-  CATEGORIA_GASTO_UI,
   formatoPesos,
   METODO_PAGO_UI,
   ORIGEN_COBRO_UI,

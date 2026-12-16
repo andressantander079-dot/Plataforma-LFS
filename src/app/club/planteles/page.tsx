@@ -32,6 +32,9 @@ interface PlayerRow {
     fecha_nacimiento: string | null;
     foto_path: string | null;
     documents: Record<string, string> | null;
+    inscripcion_arancel?: number | null;
+    inscripcion_monto_informado?: number | null;
+    inscripcion_charge_id?: string | null;
   } | null;
 }
 
@@ -44,6 +47,7 @@ interface PlantelRow {
     level_hierarchy: number;
     anio_desde: number | null;
     anio_hasta: number | null;
+    monto_inscripcion?: number | null;
   } | null;
 }
 
@@ -93,13 +97,24 @@ export default async function ClubPlanteles() {
 
   if (!club) redirect("/login");
 
-  // 1. Todas las categorías de la liga (con sus rangos de años)
-  const { data: categories } = await supabase
+  // 1. Todas las categorías de la liga (con sus rangos de años y arancel de inscripción)
+  const { data: categoriesInitial, error: catErr } = await supabase
     .from("categories")
-    .select("id, name, level_hierarchy, anio_desde, anio_hasta")
+    .select("id, name, level_hierarchy, anio_desde, anio_hasta, monto_inscripcion")
     .order("level_hierarchy");
+  let categories = categoriesInitial;
+  if (catErr) {
+    const fb = await supabase
+      .from("categories")
+      .select("id, name, level_hierarchy, anio_desde, anio_hasta")
+      .order("level_hierarchy");
+    categories = (fb.data ?? []).map((c) => ({ ...c, monto_inscripcion: 0 }));
+  }
 
   const todasLasCategorias = (categories ?? []) as CategoriaConRangoUI[];
+  const montoCatPorId = new Map<string, number>(
+    todasLasCategorias.map((c) => [c.id, Number(c.monto_inscripcion ?? 0)])
+  );
 
   // 2. Planteles creados por el club
   const { data: plantelesRows } = await supabase
@@ -108,12 +123,50 @@ export default async function ClubPlanteles() {
     .eq("club_id", clubId);
 
   // 3. Jugadores del club (con su categoría para repartirlos por plantel)
-  const { data: rows } = await supabase
+  const { data: rowsInitial, error: rowsErr } = await supabase
     .from("player_categories")
     .select(
-      "player_id, category_id, players ( id, dni, first_name, last_name, numero_camiseta, status, fecha_nacimiento, foto_path, documents )"
+      "player_id, category_id, players ( id, dni, first_name, last_name, numero_camiseta, status, fecha_nacimiento, foto_path, documents, inscripcion_arancel, inscripcion_monto_informado, inscripcion_charge_id )"
     )
     .eq("club_id", clubId);
+  let rows = rowsInitial;
+  if (rowsErr) {
+    const fbRows = await supabase
+      .from("player_categories")
+      .select(
+        "player_id, category_id, players ( id, dni, first_name, last_name, numero_camiseta, status, fecha_nacimiento, foto_path, documents )"
+      )
+      .eq("club_id", clubId);
+    rows = (fbRows.data ?? []) as unknown as typeof rows;
+  }
+
+  // Consultar pagos aprobados por cargo de inscripción del club (solo para futuras inscripciones)
+  const chargeIds = Array.from(
+    new Set(
+      ((rows ?? []) as unknown as PlayerRow[])
+        .map((r) => r.players?.inscripcion_charge_id)
+        .filter((cid): cid is string => Boolean(cid))
+    )
+  );
+  const pagadoPorCargo = new Map<string, number>();
+  const montoCargoPorId = new Map<string, number>();
+  if (chargeIds.length > 0) {
+    const [{ data: cargos }, { data: pagos }] = await Promise.all([
+      supabase.from("treasury_charges").select("id, monto").in("id", chargeIds),
+      supabase
+        .from("treasury_payments")
+        .select("charge_id, monto")
+        .in("charge_id", chargeIds)
+        .eq("status", "aprobado"),
+    ]);
+    for (const c of cargos ?? []) {
+      montoCargoPorId.set(c.id as string, Number(c.monto ?? 0));
+    }
+    for (const p of pagos ?? []) {
+      const cid = p.charge_id as string;
+      pagadoPorCargo.set(cid, (pagadoPorCargo.get(cid) ?? 0) + Number(p.monto ?? 0));
+    }
+  }
 
   // URL pública del bucket de fotos (carpeta = club)
   const urlFotos = `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/fotos-jugadores/`;
@@ -123,6 +176,14 @@ export default async function ClubPlanteles() {
   for (const row of (rows ?? []) as unknown as PlayerRow[]) {
     if (!row.players) continue;
     const docsMap = (row.players.documents as Record<string, string>) ?? {};
+    const cid = row.players.inscripcion_charge_id ?? null;
+    const arancel =
+      row.players.inscripcion_arancel !== undefined && row.players.inscripcion_arancel !== null
+        ? Number(row.players.inscripcion_arancel)
+        : null;
+    const pagadoTes = cid ? (pagadoPorCargo.get(cid) ?? 0) : 0;
+    const baseCargo = cid ? (montoCargoPorId.get(cid) ?? arancel ?? 0) : (arancel ?? 0);
+    const saldoTes = arancel !== null ? Math.max(0, Math.round((baseCargo - pagadoTes) * 100) / 100) : 0;
     const lista = jugadoresPorCategoria.get(row.category_id) ?? [];
     lista.push({
       id: row.players.id,
@@ -134,6 +195,11 @@ export default async function ClubPlanteles() {
       numeroCamiseta: row.players.numero_camiseta ?? null,
       documentosCargados: Object.keys(docsMap),
       documents: docsMap,
+      inscripcionArancel: arancel,
+      inscripcionMontoInformado: Number(row.players.inscripcion_monto_informado ?? 0),
+      inscripcionChargeId: cid,
+      inscripcionPagadoTesoreria: pagadoTes,
+      inscripcionSaldoTesoreria: saldoTes,
     });
     jugadoresPorCategoria.set(row.category_id, lista);
   }
@@ -142,7 +208,10 @@ export default async function ClubPlanteles() {
     .filter((p) => p.categories)
     .map((p) => ({
       plantelId: p.id,
-      categoria: p.categories as CategoriaConRangoUI,
+      categoria: {
+        ...(p.categories as CategoriaConRangoUI),
+        monto_inscripcion: montoCatPorId.get(p.category_id) ?? 0,
+      },
       jugadores: (jugadoresPorCategoria.get(p.category_id) ?? []).sort((a, b) =>
         a.fullName.localeCompare(b.fullName)
       ),

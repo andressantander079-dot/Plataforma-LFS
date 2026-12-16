@@ -25,13 +25,14 @@ function Portada({ url, titulo, grande }: { url: string | null; titulo: string; 
   return (
     <div className="w-full h-full bg-gradient-to-br from-[#1A2A44] to-slate-900 flex flex-col items-center justify-center gap-2">
       <span
-        className={`font-black text-white/90 bg-[#F97316] rounded-full flex items-center justify-center ${
-          grande ? "w-14 h-14 text-xl" : "w-10 h-10 text-sm"
-        }`}
+        className={`font-black text-white/90 bg-[#F97316] rounded-full flex items-center justify-center ${grande ? "w-14 h-14 text-xl" : "w-10 h-10 text-sm"
+          }`}
       >
-        LFS
+        FVF
       </span>
-      <span className="text-[10px] text-slate-400 uppercase tracking-widest">Liga de Fútsal · Ushuaia</span>
+      <span className="text-[10px] text-slate-400 uppercase tracking-widest">
+        Federación de Voleibol Fueguina
+      </span>
     </div>
   );
 }
@@ -42,9 +43,8 @@ export function TarjetaNoticia({ noticia, grande = false }: { noticia: NoticiaPu
     <Link
       href={`/noticias/${noticia.slug}`}
       id={`tarjeta-noticia-${noticia.slug}`}
-      className={`group bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-sm hover:shadow-xl hover:-translate-y-0.5 transition-all duration-300 flex ${
-        grande ? "flex-col md:flex-row md:col-span-2" : "flex-col"
-      }`}
+      className={`group bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-sm hover:shadow-xl hover:-translate-y-0.5 transition-all duration-300 flex ${grande ? "flex-col md:flex-row md:col-span-2" : "flex-col"
+        }`}
     >
       <div className={`relative overflow-hidden shrink-0 ${grande ? "h-56 md:h-auto md:w-1/2" : "h-44"}`}>
         <Portada url={noticia.portadaUrl} titulo={noticia.titulo} grande={grande} />
@@ -69,9 +69,8 @@ export function TarjetaNoticia({ noticia, grande = false }: { noticia: NoticiaPu
         </div>
 
         <h3
-          className={`font-serif font-bold text-[#1A2A44] mt-2 leading-snug group-hover:text-[#F97316] transition-colors ${
-            grande ? "text-2xl" : "text-lg line-clamp-2"
-          }`}
+          className={`font-serif font-bold text-[#1A2A44] mt-2 leading-snug group-hover:text-[#F97316] transition-colors ${grande ? "text-2xl" : "text-lg line-clamp-2"
+            }`}
         >
           {noticia.titulo}
         </h3>

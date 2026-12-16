@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import {
   formatearInputPesosAr,
   montoEnLecturaRapida,
@@ -55,16 +55,18 @@ export function InputPesosAr({
   mostrarLectura = true,
   className = "",
 }: InputPesosArProps) {
+  const [prevValue, setPrevValue] = useState(value);
   const inicial = value !== undefined ? value : (defaultValue ?? 0);
   const [display, setDisplay] = useState<string>(() => numeroADisplay(inicial));
   const [numero, setNumero] = useState<number>(() => (Number.isFinite(inicial) ? inicial : 0));
 
-  useEffect(() => {
+  if (value !== prevValue) {
+    setPrevValue(value);
     if (value !== undefined) {
       setDisplay(numeroADisplay(value));
       setNumero(value);
     }
-  }, [value]);
+  }
 
   const handleCambio = (raw: string) => {
     // Si el usuario pegó un monto con puntos de miles (ej. "1.500.000" o "$ 150.000"),

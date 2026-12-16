@@ -19,7 +19,7 @@ export function validateCategoryEligibility(
 ): boolean {
   if (playerCategoryLevel > targetCategoryLevel) {
     throw new Error(
-      "Bloqueo LFS: Un jugador de categoría superior no puede ser alineado en una categoría inferior."
+      "Bloqueo FVF: Un jugador de categoría superior no puede ser alineado en una categoría inferior."
     );
   }
   return true;

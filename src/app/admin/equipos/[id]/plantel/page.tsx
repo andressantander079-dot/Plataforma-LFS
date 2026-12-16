@@ -35,6 +35,7 @@ interface Category {
   id: string;
   name: string;
   level_hierarchy: number;
+  monto_inscripcion?: number | null;
 }
 
 export default async function ClubPlantelAdmin({
@@ -58,10 +59,18 @@ export default async function ClubPlantelAdmin({
   if (!club) notFound();
 
   // 2. Categorías de la liga (para el formulario del panel)
-  const { data: categories } = await supabase
+  const { data: categoriesInitial, error: catErr } = await supabase
     .from("categories")
-    .select("id, name, level_hierarchy")
+    .select("id, name, level_hierarchy, monto_inscripcion")
     .order("level_hierarchy");
+  let categories = categoriesInitial;
+  if (catErr) {
+    const fbCat = await supabase
+      .from("categories")
+      .select("id, name, level_hierarchy")
+      .order("level_hierarchy");
+    categories = (fbCat.data ?? []).map((c) => ({ ...c, monto_inscripcion: 0 }));
+  }
 
   // 3. Jugadores del club con sus categorías
   const { data: rows } = await supabase

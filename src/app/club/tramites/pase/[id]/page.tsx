@@ -1,10 +1,20 @@
 import { redirect, notFound } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, ClipboardList, Paperclip, CalendarClock } from "lucide-react";
+import { ArrowLeft, ClipboardList, Paperclip, CalendarClock, CheckCircle2, PenLine } from "lucide-react";
 import { createLfsServerClient } from "@/lib/infrastructure/supabase/server";
-import { aQuienLeToca, ESTADO_PASE_UI, type EstadoPase } from "@/lib/core/rules/pasesRules";
+import {
+  aQuienLeToca,
+  esEstadoTerminal,
+  ESTADO_PASE_UI,
+  isCredentialActive,
+  type EstadoPase,
+} from "@/lib/core/rules/pasesRules";
+import { leerEnvioDatosPase } from "@/lib/core/rules/tramitesRules";
+import { fechaCompletaConAnioArg } from "@/lib/core/rules/mensajeriaRules";
 import { StepperPase } from "@/components/pases/StepperPase";
+import { LinkFirma } from "@/components/pases/LinkFirma";
 import { DocumentosPase, type DocumentoPaseUI } from "@/components/pases/DocumentosPase";
+import { BotonEnviarDatosPase } from "@/components/pases/BotonEnviarDatosPase";
 import { ComprobantePase } from "@/components/pases/ComprobantePase";
 import { BotonRescindirPrestamo } from "@/components/pases/BotonRescindirPrestamo";
 import { BotonImprimir } from "@/components/tesoreria/BotonImprimir";
@@ -73,6 +83,32 @@ export default async function PaseDetalleClub({
     : "—";
   const origen = (pase.from as unknown as { name: string } | null)?.name ?? "Jugador libre";
   const destino = (pase.to as unknown as { name: string } | null)?.name ?? "—";
+  const envioDatos = leerEnvioDatosPase(meta);
+  const esTerminal = esEstadoTerminal(estado);
+  const esClubDestino = miClubId !== null && pase.to_club_id === miClubId;
+  const firmaToken =
+    typeof meta.firma_token === "string" && meta.firma_token.trim().length > 0
+      ? meta.firma_token.trim()
+      : null;
+  const approvedAtValido =
+    typeof pase.approved_at === "string" && !Number.isNaN(new Date(pase.approved_at).getTime())
+      ? pase.approved_at
+      : null;
+  const firmaActiva =
+    estado === "5_PLAYER_SIGNATURE" &&
+    approvedAtValido !== null &&
+    isCredentialActive(approvedAtValido);
+  const vencimientoFirmaTexto = approvedAtValido
+    ? fechaCompletaConAnioArg(
+        new Date(new Date(approvedAtValido).getTime() + 72 * 3600 * 1000).toISOString()
+      )
+    : null;
+  const nombreOtroClub =
+    miClubId && pase.from_club_id === miClubId
+      ? destino
+      : miClubId && pase.to_club_id === miClubId
+        ? origen
+        : destino;
 
   return (
     <div className="flex flex-col gap-6 max-w-3xl mx-auto">
@@ -94,14 +130,21 @@ export default async function PaseDetalleClub({
               {new Date(pase.created_at).toLocaleDateString("es-AR")}
             </p>
           </div>
-          <span className={`text-[10px] font-bold px-3 py-1.5 rounded-full ${ui.className}`}>
-            {ui.label}
-          </span>
-          {pase.tipo_pase === "prestamo" && (
-            <span className="text-[10px] font-bold px-3 py-1.5 rounded-full bg-sky-100 text-sky-700">
-              Préstamo
+          <div className="flex flex-wrap items-center gap-2">
+            <span className={`text-[10px] font-bold px-3 py-1.5 rounded-full ${ui.className}`}>
+              {ui.label}
             </span>
-          )}
+            {envioDatos && (
+              <span className="text-[10px] font-bold px-3 py-1.5 rounded-full bg-emerald-100 text-emerald-700 inline-flex items-center gap-1">
+                <CheckCircle2 className="w-3.5 h-3.5" /> Datos enviados
+              </span>
+            )}
+            {pase.tipo_pase === "prestamo" && (
+              <span className="text-[10px] font-bold px-3 py-1.5 rounded-full bg-sky-100 text-sky-700">
+                Préstamo
+              </span>
+            )}
+          </div>
         </div>
       </div>
 
@@ -164,6 +207,40 @@ export default async function PaseDetalleClub({
         )}
       </div>
 
+      {/* Link de firma digital del jugador (visible para el club destino en paso 5) */}
+      {estado === "5_PLAYER_SIGNATURE" && esClubDestino && firmaToken && (
+        <div className="bg-purple-50 border border-purple-200 rounded-2xl p-5 shadow-sm flex flex-col gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-bold text-sm text-purple-950 flex items-center gap-2">
+              <PenLine className="w-4 h-4 text-purple-600 shrink-0" />
+              Link de firma online del jugador
+            </h2>
+            <span
+              className={`text-[10px] font-bold px-2.5 py-1 rounded-full ${
+                firmaActiva || !approvedAtValido
+                  ? "bg-purple-100 text-purple-800"
+                  : "bg-amber-100 text-amber-800"
+              }`}
+            >
+              {firmaActiva || !approvedAtValido ? "Vigente · 72 hs" : "Link vencido"}
+            </span>
+          </div>
+          <p className="text-xs text-purple-900/90 leading-relaxed">
+            Copiá este link y enviáselo a <strong>{jugadorNombre}</strong> (por WhatsApp o correo)
+            para que complete su conformidad digital con firma y foto del DNI. Si es menor de edad,
+            el formulario también pedirá la autorización de su madre, padre o tutor/a.
+          </p>
+          <LinkFirma token={firmaToken} mostrarRuta />
+          <p className="text-[11px] text-purple-800/80">
+            {firmaActiva && vencimientoFirmaTexto
+              ? `Vigente hasta ${vencimientoFirmaTexto} (72 hs desde su emisión). También lo tenés disponible en tu Mensajería.`
+              : approvedAtValido
+                ? "El plazo de 72 hs venció. Pedile a Administración que regenere un nuevo link de firma desde el trámite."
+                : "Este link tiene una vigencia de 72 hs desde su emisión. También lo tenés disponible en tu Mensajería."}
+          </p>
+        </div>
+      )}
+
       {/* Documentos */}
       <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm flex flex-col gap-2">
         <h2 className="font-bold text-sm text-[#1A2A44] flex items-center gap-2">
@@ -171,9 +248,17 @@ export default async function PaseDetalleClub({
         </h2>
         <p className="text-[11px] text-slate-400 -mt-1">
           Podés adjuntar la carta de liberación, el DNI del jugador o el formulario en papel
-          (foto o PDF, máx. 5 MB).
+          (foto o PDF, máx. 5 MB). Cuando termines de cargar todo, pulsá <strong>Enviar</strong> para
+          notificar al otro club y a Administración.
         </p>
         <DocumentosPase transferId={pase.id} documentos={(documentos ?? []) as DocumentoPaseUI[]} />
+        <BotonEnviarDatosPase
+          transferId={pase.id}
+          cantidadDocumentos={(documentos ?? []).length}
+          envioActual={envioDatos}
+          nombreOtroClub={nombreOtroClub}
+          esTerminal={esTerminal}
+        />
       </div>
 
       {/* Comprobante oficial */}

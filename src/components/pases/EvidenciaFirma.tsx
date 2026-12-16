@@ -13,12 +13,38 @@ export interface EvidenciaTutorUI {
   dni_path: string;
 }
 
+function BotonDoc({
+  path,
+  texto,
+  icono,
+  pendiente,
+  onAbrir,
+}: {
+  path: string;
+  texto: string;
+  icono: React.ReactNode;
+  pendiente: boolean;
+  onAbrir: (path: string) => void;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={pendiente}
+      onClick={() => onAbrir(path)}
+      className="px-3 py-2 rounded-xl border border-slate-300 text-[11px] font-bold text-slate-600 hover:border-slate-400 hover:bg-slate-50 transition disabled:opacity-50 flex items-center gap-1.5"
+    >
+      {pendiente ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : icono}
+      {texto}
+    </button>
+  );
+}
+
 /**
  * Evidencia de la firma del jugador (solo la liga): botones que abren la firma
  * dibujada y las fotos de DNI en una pestaña nueva, con links firmados de 5 minutos.
  */
 export function EvidenciaFirma({
-  transferId,
+  transferId: _transferId,
   firmaJugadorPath,
   dniJugadorPath,
   tutor,
@@ -40,20 +66,6 @@ export function EvidenciaFirma({
     });
   }
 
-  function BotonDoc({ path, texto, icono }: { path: string; texto: string; icono: React.ReactNode }) {
-    return (
-      <button
-        type="button"
-        disabled={pendiente}
-        onClick={() => abrir(path)}
-        className="px-3 py-2 rounded-xl border border-slate-300 text-[11px] font-bold text-slate-600 hover:border-slate-400 hover:bg-slate-50 transition disabled:opacity-50 flex items-center gap-1.5"
-      >
-        {pendiente ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : icono}
-        {texto}
-      </button>
-    );
-  }
-
   return (
     <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 flex flex-col gap-2.5">
       <p className="text-[11px] font-black text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
@@ -65,6 +77,8 @@ export function EvidenciaFirma({
             path={firmaJugadorPath}
             texto="Firma del jugador"
             icono={<PenLine className="w-3.5 h-3.5" />}
+            pendiente={pendiente}
+            onAbrir={abrir}
           />
         )}
         {dniJugadorPath && (
@@ -72,6 +86,8 @@ export function EvidenciaFirma({
             path={dniJugadorPath}
             texto="Foto DNI del jugador"
             icono={<IdCard className="w-3.5 h-3.5" />}
+            pendiente={pendiente}
+            onAbrir={abrir}
           />
         )}
       </div>
@@ -89,11 +105,15 @@ export function EvidenciaFirma({
               path={tutor.firma_path}
               texto="Firma del tutor"
               icono={<PenLine className="w-3.5 h-3.5" />}
+              pendiente={pendiente}
+              onAbrir={abrir}
             />
             <BotonDoc
               path={tutor.dni_path}
               texto="Foto DNI del tutor"
               icono={<IdCard className="w-3.5 h-3.5" />}
+              pendiente={pendiente}
+              onAbrir={abrir}
             />
           </div>
         </div>

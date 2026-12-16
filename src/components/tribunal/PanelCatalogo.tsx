@@ -7,7 +7,7 @@ import {
   alternarInfraccionCatalogo,
   type InfraccionCatalogo,
 } from "@/lib/actions/tribunal.actions";
-import { formatoPesos, ETIQUETA_TIPO_SANCIONADO, type TipoSancionado } from "@/lib/core/rules/tribunalRules";
+import { formatoPesos, ETIQUETA_TIPO_SANCIONADO } from "@/lib/core/rules/tribunalRules";
 
 /**
  * CATÁLOGO DE INFRACCIONES — editable por la federación.

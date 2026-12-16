@@ -29,6 +29,16 @@ import {
  * transfer_fees) y se actualiza EN VIVO vía Realtime, sin recargar.
  */
 
+function ItemMercado({ label, valor, detalle }: { label: string; valor: string; detalle?: string }) {
+  return (
+    <div className="bg-slate-50 border border-slate-100 rounded-xl px-4 py-3">
+      <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">{label}</p>
+      <p className="text-sm font-black text-[#1A2A44] mt-0.5">{valor}</p>
+      {detalle && <p className="text-[10px] text-slate-400 mt-0.5">{detalle}</p>}
+    </div>
+  );
+}
+
 export function VistaMercadoReadOnly({ inicial }: { inicial: ConfigMercado }) {
   const [config, setConfig] = useState<ConfigMercado>(inicial);
   const [actualizado, setActualizado] = useState<string | null>(null);
@@ -63,14 +73,6 @@ export function VistaMercadoReadOnly({ inicial }: { inicial: ConfigMercado }) {
 
   const s = config.settings;
 
-  const Item = ({ label, valor, detalle }: { label: string; valor: string; detalle?: string }) => (
-    <div className="bg-slate-50 border border-slate-100 rounded-xl px-4 py-3">
-      <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">{label}</p>
-      <p className="text-sm font-black text-[#1A2A44] mt-0.5">{valor}</p>
-      {detalle && <p className="text-[10px] text-slate-400 mt-0.5">{detalle}</p>}
-    </div>
-  );
-
   return (
     <div className="flex flex-col gap-5">
       {/* Aviso de solo lectura + vivo */}
@@ -79,7 +81,7 @@ export function VistaMercadoReadOnly({ inicial }: { inicial: ConfigMercado }) {
         <p className="text-[11px] text-blue-800 flex-1 min-w-[220px]">
           <strong>Vista de solo lectura.</strong> Esta configuración se edita desde{" "}
           <Link href="/admin/configuracion" className="underline font-bold">
-            Configuración LFS → Pases &amp; Fichajes
+            Configuración FVF → Pases &amp; Fichajes
           </Link>
           . Los cambios aparecen acá solos, sin recargar.
         </p>
@@ -97,13 +99,13 @@ export function VistaMercadoReadOnly({ inicial }: { inicial: ConfigMercado }) {
           <h3 className="font-serif text-base font-bold text-[#1A2A44]">Reglas del mercado</h3>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          <Item label="Tenencia mínima" valor={`${s.tenencia_anios} año${s.tenencia_anios !== 1 ? "s" : ""}`} detalle="0 = sin tenencia" />
-          <Item label="Alerta de pase trabado" valor={`${s.alerta_trabado_horas} hs`} detalle="Sin movimiento → se marca trabado" />
-          <Item label="Cancelación automática" valor={`${s.cancelacion_trabado_horas} hs`} detalle="Sin respuesta → se cancela solo" />
-          <Item label="Aviso retorno de préstamo" valor={`${s.aviso_retorno_horas} hs antes`} />
-          <Item label="Cupo por plantel" valor={`${s.cupo_plantel} jugadores`} />
-          <Item label="Recargo por rescisión" valor={textoRecargo(s.recargo_modo, s.recargo_valor)} />
-          <Item
+          <ItemMercado label="Tenencia mínima" valor={`${s.tenencia_anios} año${s.tenencia_anios !== 1 ? "s" : ""}`} detalle="0 = sin tenencia" />
+          <ItemMercado label="Alerta de pase trabado" valor={`${s.alerta_trabado_horas} hs`} detalle="Sin movimiento → se marca trabado" />
+          <ItemMercado label="Cancelación automática" valor={`${s.cancelacion_trabado_horas} hs`} detalle="Sin respuesta → se cancela solo" />
+          <ItemMercado label="Aviso retorno de préstamo" valor={`${s.aviso_retorno_horas} hs antes`} />
+          <ItemMercado label="Cupo por plantel" valor={`${s.cupo_plantel} jugadores`} />
+          <ItemMercado label="Recargo por rescisión" valor={textoRecargo(s.recargo_modo, s.recargo_valor)} />
+          <ItemMercado
             label="Firma digital del jugador"
             valor={s.firma_obligatoria ? "Obligatoria" : "Opcional"}
             detalle={s.firma_obligatoria ? "El jugador firma online antes del cierre" : "Del dictamen pasa directo a auditoría"}

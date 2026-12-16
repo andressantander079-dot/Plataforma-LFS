@@ -324,7 +324,6 @@ export function GestionDescargas({ gestion }: { gestion: Gestion }) {
           ) : (
             <div className="flex flex-col gap-3 mb-4">
               {docs.map((doc, idx) => {
-                const vigente = doc.versiones.find((v) => v.version === doc.versionVigente);
                 return (
                   <div
                     key={doc.id}

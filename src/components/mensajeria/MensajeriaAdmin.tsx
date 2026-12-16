@@ -1,11 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
   Search,
   MessageSquare,
   Users,
-  Flag,
   Megaphone,
   PenSquare,
   CalendarClock,
@@ -34,7 +33,14 @@ import {
   type BorradorComunicado,
   type ComunicadoProgramado,
 } from "@/lib/actions/mensajeria.actions";
-import { PRIORIDADES_MENSAJE, textoPlanoDeHtml } from "@/lib/core/rules/mensajeriaRules";
+import {
+  PRIORIDADES_MENSAJE,
+  textoPlanoDeHtml,
+  partesFechaArg,
+  horaCortaArg,
+  fechaDiaMesArg,
+  fechaCompletaConAnioArg,
+} from "@/lib/core/rules/mensajeriaRules";
 import { VentanaChat, type Mensaje } from "./VentanaChat";
 import { PanelRedactarComunicado } from "./PanelRedactarComunicado";
 import { PanelComunicadosAdmin } from "./PanelComunicadosAdmin";
@@ -57,34 +63,18 @@ interface MensajeriaAdminProps {
 type Pestaña = "conversaciones" | "comunicados" | "programados" | "borradores";
 type FiltroDestinatario = "todos" | "club" | "arbitro";
 
-function horaLista(iso: string | null) {
+const suscribirNop = () => () => {};
+
+function horaLista(iso: string | null, hoyClave: string | null) {
   if (!iso) return "";
-  const fecha = new Date(iso);
-  const hoy = new Date();
-  if (fecha.toDateString() === hoy.toDateString()) {
-    return new Intl.DateTimeFormat("es-AR", {
-      hour: "2-digit",
-      minute: "2-digit",
-    }).format(fecha);
+  if (hoyClave && partesFechaArg(iso)?.claveDia === hoyClave) {
+    return horaCortaArg(iso);
   }
-  return new Intl.DateTimeFormat("es-AR", {
-    day: "2-digit",
-    month: "2-digit",
-  }).format(fecha);
+  return fechaDiaMesArg(iso);
 }
 
 function fechaHoraCompleta(iso: string) {
-  try {
-    return new Intl.DateTimeFormat("es-AR", {
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    }).format(new Date(iso));
-  } catch {
-    return iso;
-  }
+  return fechaCompletaConAnioArg(iso) || iso;
 }
 
 function inicialesDe(nombre: string) {
@@ -103,6 +93,15 @@ export function MensajeriaAdmin({
   conversacionesIniciales,
   usuarioActualId,
 }: MensajeriaAdminProps) {
+  const esCliente = useSyncExternalStore(
+    suscribirNop,
+    () => true,
+    () => false
+  );
+  const hoyClave = useMemo(
+    () => (esCliente ? partesFechaArg(new Date())?.claveDia ?? null : null),
+    [esCliente]
+  );
   const [conversaciones, setConversaciones] = useState(conversacionesIniciales);
   const [pestaña, setPestaña] = useState<Pestaña>("conversaciones");
   const [filtroTipo, setFiltroTipo] = useState<FiltroDestinatario>("todos");
@@ -161,9 +160,23 @@ export function MensajeriaAdmin({
 
   // Cargar contadores iniciales de borradores y programados
   useEffect(() => {
-    cargarBorradores();
-    cargarProgramados();
-  }, [cargarBorradores, cargarProgramados]);
+    let activo = true;
+    void Promise.all([
+      obtenerBorradoresAdmin(),
+      obtenerComunicadosProgramadosAdmin(),
+    ])
+      .then(([listaBorradores, listaProgramados]) => {
+        if (!activo) return;
+        setBorradores(listaBorradores);
+        setProgramados(listaProgramados);
+      })
+      .catch(() => {
+        // Ignorar fallos iniciales de red
+      });
+    return () => {
+      activo = false;
+    };
+  }, []);
 
   // Tiempo real: cualquier mensaje nuevo actualiza la lista (preview + contador)
   useEffect(() => {
@@ -695,7 +708,7 @@ export function MensajeriaAdmin({
                           {item.nombre}
                         </span>
                         <span className="text-[10px] text-slate-400 shrink-0">
-                          {horaLista(item.ultimoMensajeFecha)}
+                          {horaLista(item.ultimoMensajeFecha, hoyClave)}
                         </span>
                       </div>
                       <div className="flex items-center justify-between gap-2 mt-0.5">

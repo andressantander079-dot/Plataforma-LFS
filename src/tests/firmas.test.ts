@@ -4,8 +4,11 @@ import {
   estadoFirmas,
   ganadorFigura,
   registrarVoto,
+  rolesFinalesObligatoriosVoley,
   rolesPresentes,
   rutaFirma,
+  validarFirmasDtPrePartido,
+  validarFirmasFinalesVoley,
   votacionCompleta,
   votantesEsperados,
   type MapaFirmas,
@@ -113,5 +116,106 @@ describe("votación de la figura", () => {
       { votante: "dt_visitante", jugadorId: "b" },
     ];
     expect(ganadorFigura(votos)).toBeNull();
+  });
+});
+
+describe("firmas obligatorias Voleibol FVF (DTs pre-partido y cierre final)", () => {
+  const firmaValida = (nombre: string, path: string) => ({
+    path,
+    nombre,
+    firmo: true,
+    firmadoAt: "2026-12-15T18:00:00.000Z",
+  });
+
+  it("bloquea el inicio EN VIVO si falta alguna firma de DT (Local o Visitante)", () => {
+    const vacio = validarFirmasDtPrePartido({});
+    expect(vacio.ok).toBe(false);
+    expect(vacio.dtLocalFirmado).toBe(false);
+    expect(vacio.dtVisitanteFirmado).toBe(false);
+    expect(vacio.faltantes).toEqual(["dt_local", "dt_visitante"]);
+    expect(vacio.error).toContain("DT Local");
+    expect(vacio.error).toContain("DT Visitante");
+
+    const soloLocal = validarFirmasDtPrePartido({
+      dt_local: firmaValida("Carlos Gómez", "m1/dt_local.png"),
+    });
+    expect(soloLocal.ok).toBe(false);
+    expect(soloLocal.dtLocalFirmado).toBe(true);
+    expect(soloLocal.dtVisitanteFirmado).toBe(false);
+    expect(soloLocal.faltantes).toEqual(["dt_visitante"]);
+    expect(soloLocal.error).toContain("DT Visitante");
+
+    const ambos = validarFirmasDtPrePartido({
+      dt_local: firmaValida("Carlos Gómez", "m1/dt_local.png"),
+      dt_visitante: {
+        path: null,
+        dataUrl: "data:image/png;base64,iVBORw0KGgo=",
+        nombre: "Laura Pérez",
+        firmo: true,
+        firmadoAt: "2026-12-15T18:01:00.000Z",
+      },
+    });
+    expect(ambos.ok).toBe(true);
+    expect(ambos.faltantes).toEqual([]);
+  });
+
+  it("exige firma del 2.º Árbitro ÚNICAMENTE cuando tieneSegundoArbitro es true", () => {
+    expect(rolesFinalesObligatoriosVoley(false)).toEqual([
+      "capitan_local",
+      "capitan_visitante",
+      "principal",
+      "planillero",
+    ]);
+    expect(rolesFinalesObligatoriosVoley(true)).toEqual([
+      "capitan_local",
+      "capitan_visitante",
+      "principal",
+      "segundo_arbitro",
+      "planillero",
+    ]);
+
+    const firmasSinSegundo: MapaFirmas = {
+      capitan_local: firmaValida("Ana Local", "m1/capitan_local.png"),
+      capitan_visitante: firmaValida("Sofía Visita", "m1/capitan_visitante.png"),
+      principal: firmaValida("Árbitro Uno", "m1/principal.png"),
+      planillero: firmaValida("Planillero Sesión", "m1/planillero.png"),
+    };
+
+    // Sin 2do árbitro designado -> pasa OK
+    const resSinSegundo = validarFirmasFinalesVoley(firmasSinSegundo, false);
+    expect(resSinSegundo.ok).toBe(true);
+    expect(resSinSegundo.faltantes).toEqual([]);
+
+    // Con 2do árbitro designado -> falla pidiendo segundo_arbitro
+    const resConSegundoFaltante = validarFirmasFinalesVoley(firmasSinSegundo, true);
+    expect(resConSegundoFaltante.ok).toBe(false);
+    expect(resConSegundoFaltante.faltantes).toEqual(["segundo_arbitro"]);
+    expect(resConSegundoFaltante.error).toContain("2do árbitro");
+
+    // Con 2do árbitro firmado -> pasa OK
+    const resConSegundoOk = validarFirmasFinalesVoley(
+      {
+        ...firmasSinSegundo,
+        segundo_arbitro: firmaValida("Árbitro Dos", "m1/segundo_arbitro.png"),
+      },
+      true
+    );
+    expect(resConSegundoOk.ok).toBe(true);
+    expect(resConSegundoOk.faltantes).toEqual([]);
+  });
+
+  it("rechaza cierre final si falta capitán o planillero", () => {
+    const incompleto = validarFirmasFinalesVoley(
+      {
+        principal: firmaValida("Árbitro Uno", "m1/principal.png"),
+      },
+      false
+    );
+    expect(incompleto.ok).toBe(false);
+    expect(incompleto.faltantes).toEqual([
+      "capitan_local",
+      "capitan_visitante",
+      "planillero",
+    ]);
   });
 });

@@ -1,13 +1,14 @@
 import { redirect, notFound } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, ClipboardList, Paperclip, History } from "lucide-react";
+import { ArrowLeft, ClipboardList, Paperclip, History, CheckCircle2, PenLine } from "lucide-react";
 import { createLfsServerClient } from "@/lib/infrastructure/supabase/server";
 import {
   aQuienLeToca,
   ESTADO_PASE_UI,
   isCredentialActive,
-  type EstadoPase,
 } from "@/lib/core/rules/pasesRules";
+import { leerEnvioDatosPase } from "@/lib/core/rules/tramitesRules";
+import { fechaCompletaConAnioArg } from "@/lib/core/rules/mensajeriaRules";
 import { obtenerDetallePaseAdmin } from "@/lib/actions/tramites.actions";
 import { StepperPase } from "@/components/pases/StepperPase";
 import { AccionesPaseAdmin } from "@/components/pases/AccionesPaseAdmin";
@@ -57,16 +58,29 @@ export default async function PaseDetalleAdmin({
   const estado = detalle.estado;
   const ui = ESTADO_PASE_UI[estado];
   const esTerminal = ["7_COMPLETED", "8_RECHAZADO", "9_CANCELADO"].includes(estado);
+  const envioDatos = leerEnvioDatosPase(meta);
 
   const jugadorNombre = detalle.jugadorNombre;
   const origen = detalle.origen;
   const destino = detalle.destino;
 
-  const firmaToken = typeof meta.firma_token === "string" ? meta.firma_token : null;
+  const firmaToken =
+    typeof meta.firma_token === "string" && meta.firma_token.trim().length > 0
+      ? meta.firma_token.trim()
+      : null;
+  const approvedAtValido =
+    typeof pase.approved_at === "string" && !Number.isNaN(new Date(pase.approved_at).getTime())
+      ? pase.approved_at
+      : null;
   const firmaActiva =
     estado === "5_PLAYER_SIGNATURE" &&
-    pase.approved_at &&
-    isCredentialActive(pase.approved_at);
+    approvedAtValido !== null &&
+    isCredentialActive(approvedAtValido);
+  const vencimientoFirmaTexto = approvedAtValido
+    ? fechaCompletaConAnioArg(
+        new Date(new Date(approvedAtValido).getTime() + 72 * 3600 * 1000).toISOString()
+      )
+    : null;
 
   // Evidencia de la firma online (9B): firma dibujada + foto del DNI (+ tutor si es menor)
   const firmaJugadorPath =
@@ -120,6 +134,27 @@ export default async function PaseDetalleAdmin({
         </div>
       </div>
 
+      {/* Confirmación formal de carga enviada por el club */}
+      {envioDatos && (
+        <div className="bg-emerald-50 border border-emerald-200 rounded-2xl px-5 py-4 flex items-start gap-3 shadow-sm">
+          <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-black text-emerald-900">
+              Datos y documentos enviados por {envioDatos.clubNombre}
+            </p>
+            <p className="text-xs text-emerald-800 mt-0.5">
+              Confirmado el {fechaCompletaConAnioArg(envioDatos.at)} hs ·{" "}
+              {envioDatos.cantidadDocumentos}{" "}
+              {envioDatos.cantidadDocumentos === 1 ? "archivo cargado" : "archivos cargados"}.
+              El club contraparte también fue notificado.
+            </p>
+            {envioDatos.nota && (
+              <p className="text-xs text-emerald-900/90 italic mt-1">“{envioDatos.nota}”</p>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* QUÉ HAY QUE HACER AHORA — la acción principal, siempre visible */}
       {!esTerminal && (
         <TarjetaAccionPase transferId={pase.id} accion={detalle.accion} trabado={detalle.trabado} />
@@ -153,12 +188,29 @@ export default async function PaseDetalleAdmin({
         <h2 className="font-bold text-sm text-[#1A2A44]">Acciones de la liga</h2>
         <AccionesPaseAdmin transferId={pase.id} estado={estado} />
         {estado === "5_PLAYER_SIGNATURE" && firmaToken && (
-          <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-3">
-            <LinkFirma token={firmaToken} />
-            <p className="text-[10px] text-slate-400">
-              {firmaActiva
-                ? `Vigente hasta ${new Date(new Date(pase.approved_at).getTime() + 72 * 3600 * 1000).toLocaleString("es-AR")}`
-                : "⏰ Link vencido: usá \"Regenerar link de firma\"."}
+          <div className="bg-purple-50/80 border border-purple-200 rounded-xl p-4 flex flex-col gap-2.5 mt-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-bold text-purple-950 flex items-center gap-1.5">
+                <PenLine className="w-3.5 h-3.5 text-purple-600 shrink-0" />
+                Link de firma online del jugador
+              </p>
+              <span
+                className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                  firmaActiva || !approvedAtValido
+                    ? "bg-purple-100 text-purple-800"
+                    : "bg-amber-100 text-amber-800"
+                }`}
+              >
+                {firmaActiva || !approvedAtValido ? "Vigente · 72 hs" : "Link vencido"}
+              </span>
+            </div>
+            <LinkFirma token={firmaToken} mostrarRuta />
+            <p className="text-[11px] text-purple-900/80">
+              {firmaActiva && vencimientoFirmaTexto
+                ? `Vigente hasta ${vencimientoFirmaTexto} (72 hs).`
+                : approvedAtValido
+                  ? 'Link vencido: usá "Regenerar link de firma" para emitir uno nuevo y reenviarlo por Mensajería.'
+                  : "Vigencia de 72 hs desde su emisión."}
             </p>
           </div>
         )}

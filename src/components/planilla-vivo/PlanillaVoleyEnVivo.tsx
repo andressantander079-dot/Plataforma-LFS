@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
+import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react";
 import {
   PanelLeftClose,
@@ -31,15 +32,32 @@ import {
   Crown,
   Pencil,
   Check,
+  ShieldAlert,
+  PauseCircle,
+  Flag,
 } from "lucide-react";
 import { TooltipFvf } from "@/components/ui/TooltipFvf";
+import { createLfsClient } from "@/lib/infrastructure/supabase/client";
+import { useMatchPreflight } from "@/hooks/useMatchPreflight";
 import { CanchaVoley, colorContrasteTexto } from "./CanchaVoley";
 import type { DatosCuerpoArbitralPlanilla } from "./ModalArbitrosPlanilla";
 import {
   ChecklistPrePartidoVoley,
   type ItemChecklistPrePartido,
 } from "./ChecklistPrePartidoVoley";
+import {
+  ModalFirmasDtPrePartido,
+  type FirmasDtPrePartidoEstado,
+} from "./ModalFirmasDtPrePartido";
+import type {
+  PayloadFinalizacionVoley,
+  PayloadHomologacionAdminVoley,
+} from "./ModalFinalizacionVoley";
 
+const ModalFinalizacionVoley = dynamic(
+  () => import("./ModalFinalizacionVoley").then((m) => m.ModalFinalizacionVoley),
+  { ssr: false }
+);
 const ModalTipoPunto = dynamic(
   () => import("./ModalTipoPunto").then((m) => m.ModalTipoPunto),
   { ssr: false }
@@ -59,10 +77,13 @@ const ModalColoresCamiseta = dynamic(
 import {
   DURACION_DESCANSO_SET_SEG,
   DURACION_TIEMPO_VOLEY_SEG,
+  MAX_DESTACADOS_PARTIDO,
   MAX_SUSTITUCIONES_POR_SET,
   MAX_TIEMPOS_POR_SET,
   TITULARES_VOLEY,
   esCambioDeLadoTieBreak,
+  evaluarCierreSetVoley,
+  generarSetsWalkoverVoley,
   obtenerSacadorEnCancha,
   partidoTieneGanador,
   puedeCerrarSetVoley,
@@ -75,41 +96,37 @@ import {
   type FormatoSets,
   type HistorialCambioVoley,
   type JugadorCanchaVoley,
+  type JugadorDestacadoPartido,
   type LadoEquipo,
   type OrigenPuntoVoley,
   type SetVoley,
   type TipoSancionFivb,
 } from "@/lib/core/rules/voleyRules";
+import { homologateMatchSheetAction } from "@/lib/actions/homologateAction";
 import {
   actualizarJugadorPlanillaVoleyAction,
   confirmarCuerpoArbitralVoleyAction,
-  eliminarEventoVoleyAction,
+  cerrarSetVoleyAction,
+  deshacerUltimoPuntoVoleyAction,
+  finalizarPartidoVoleyConFirmasAction,
   guardarEstadoPlanillaVoley,
+  iniciarPartidoVoleyAction,
   registrarPuntoVoleyAction,
   registrarSancionFivbAction,
   type ArbitroDisponibleVoley,
+  type EstadoInicialPlanillaVoleyData,
 } from "@/lib/actions/voley.actions";
 import type { PlanillaEnVivo } from "@/lib/actions/planilla-en-vivo.actions";
+import type { MapaFirmas } from "@/lib/core/rules/firmasRules";
 
-export interface EstadoInicialPlanillaVoley {
-  staffConfirmado?: boolean;
-  staffArbitral?: {
-    arbitroPrincipalId?: string | null;
-    arbitroPrincipalNombre?: string;
-    segundoArbitroNombre?: string;
-    planilleroNombre?: string;
-  };
-  teamColors?: {
-    home?: [string, string];
-    away?: [string, string];
-  };
-}
+export type EstadoInicialPlanillaVoley = EstadoInicialPlanillaVoleyData;
 
 export interface PlanillaVoleyEnVivoProps {
   planilla: PlanillaEnVivo;
   formatoInicial?: FormatoSets;
   arbitrosDisponibles?: ArbitroDisponibleVoley[];
   estadoInicial?: EstadoInicialPlanillaVoley;
+  isAdminOverride?: boolean;
 }
 
 interface SnapshotVoley {
@@ -123,6 +140,23 @@ interface SnapshotVoley {
   reemplazosLiberoHome: Record<string, string>;
   reemplazosLiberoAway: Record<string, string>;
   ultimoEventoId?: string;
+}
+
+function normalizarPosiciones(
+  lista: (JugadorCanchaVoley | null)[] | undefined
+): (JugadorCanchaVoley | null)[] {
+  const base: (JugadorCanchaVoley | null)[] = Array(6).fill(null);
+  if (!Array.isArray(lista)) return base;
+  return base.map((_, i) => lista[i] ?? null);
+}
+
+function excluirEnCancha(
+  roster: JugadorCanchaVoley[],
+  enCancha: (JugadorCanchaVoley | null)[] | undefined
+): JugadorCanchaVoley[] {
+  if (!Array.isArray(enCancha)) return roster;
+  const ids = new Set(enCancha.filter((p): p is JugadorCanchaVoley => Boolean(p)).map((p) => p.id));
+  return roster.filter((j) => !ids.has(j.id));
 }
 
 function obtenerDorsalesRepetidos(roster: JugadorCanchaVoley[]): number[] {
@@ -151,9 +185,28 @@ export function PlanillaVoleyEnVivo({
   formatoInicial = 5,
   arbitrosDisponibles = [],
   estadoInicial,
+  isAdminOverride = false,
 }: PlanillaVoleyEnVivoProps) {
-  const soloLectura =
-    (planilla.sheetStatus === "aprobada" && !planilla.esAdmin) || !planilla.puedeCargar;
+  const router = useRouter();
+  const modoSecretaria = Boolean(isAdminOverride || planilla.esAdmin);
+
+  // Cierre oficial completado en esta sesión (tras firmar el Modal de Finalización)
+  const [cierreOficialConfirmado, setCierreOficialConfirmado] = useState(false);
+
+  // Estados de cierre por Suspensión / W.O. y auto-inicio tras firmas DT
+  const [autoIniciarTrasDt, setAutoIniciarTrasDt] = useState(false);
+  const [modoCierreModal, setModoCierreModal] = useState<"normal" | "wo" | "suspendido">("normal");
+  const [observacionesCierre, setObservacionesCierre] = useState<string>(
+    planilla.observaciones ?? ""
+  );
+  const [ausenteTeamIdWo, setAusenteTeamIdWo] = useState<string | null>(null);
+  const [woModalAbierto, setWoModalAbierto] = useState(false);
+  const [woEquipoAusente, setWoEquipoAusente] = useState<LadoEquipo | null>(null);
+  const [woObservacionesInput, setWoObservacionesInput] = useState("");
+
+  const soloLecturaBase =
+    (!modoSecretaria && planilla.sheetStatus === "aprobada") || !planilla.puedeCargar;
+  const soloLectura = soloLecturaBase || (cierreOficialConfirmado && !modoSecretaria);
 
   const finalizadoInicial =
     planilla.statusPartido === "jugado" ||
@@ -234,23 +287,96 @@ export function PlanillaVoleyEnVivo({
   // Estado del partido de voleibol
   const [formatoSets, setFormatoSets] = useState<FormatoSets>(formatoInicial);
   const [enVivo, setEnVivo] = useState(
-    planilla.statusPartido === "en_curso" || planilla.liveStatus !== "sin_iniciar"
+    planilla.statusPartido === "en_curso" ||
+      planilla.liveStatus === "primer_tiempo" ||
+      planilla.liveStatus === "entretiempo" ||
+      planilla.liveStatus === "segundo_tiempo" ||
+      planilla.liveStatus === "finalizado" ||
+      finalizadoInicial
   );
-  const [sets, setSets] = useState<SetVoley[]>([{ numero: 1, home: 0, away: 0, finalizado: false }]);
-  const [setIdx, setSetIdx] = useState(0);
-  const [posHome, setPosHome] = useState<(JugadorCanchaVoley | null)[]>(Array(6).fill(null));
-  const [posAway, setPosAway] = useState<(JugadorCanchaVoley | null)[]>(Array(6).fill(null));
-  const [benchHome, setBenchHome] = useState<JugadorCanchaVoley[]>(inicialesHome);
-  const [benchAway, setBenchAway] = useState<JugadorCanchaVoley[]>(inicialesAway);
-  const [servingTeam, setServingTeam] = useState<LadoEquipo | null>("home");
+  const [sets, setSets] = useState<SetVoley[]>(() =>
+    estadoInicial?.sets && estadoInicial.sets.length > 0
+      ? estadoInicial.sets
+      : [{ numero: 1, home: 0, away: 0, finalizado: false }]
+  );
+  const [setIdx, setSetIdx] = useState(() => {
+    const total = estadoInicial?.sets?.length ?? 0;
+    const idx = estadoInicial?.currentSetIdx;
+    return typeof idx === "number" && idx >= 0 && idx < Math.max(total, 1) ? idx : 0;
+  });
+  const [posHome, setPosHome] = useState<(JugadorCanchaVoley | null)[]>(() =>
+    normalizarPosiciones(estadoInicial?.posHome)
+  );
+  const [posAway, setPosAway] = useState<(JugadorCanchaVoley | null)[]>(() =>
+    normalizarPosiciones(estadoInicial?.posAway)
+  );
+  const [benchHome, setBenchHome] = useState<JugadorCanchaVoley[]>(() =>
+    estadoInicial?.benchHome ?? excluirEnCancha(inicialesHome, estadoInicial?.posHome)
+  );
+  const [benchAway, setBenchAway] = useState<JugadorCanchaVoley[]>(() =>
+    estadoInicial?.benchAway ?? excluirEnCancha(inicialesAway, estadoInicial?.posAway)
+  );
+  const [servingTeam, setServingTeam] = useState<LadoEquipo | null>(() =>
+    estadoInicial?.servingTeam !== undefined ? estadoInicial.servingTeam : "home"
+  );
   const [reemplazosLiberoHome, setReemplazosLiberoHome] = useState<Record<string, string>>({});
   const [reemplazosLiberoAway, setReemplazosLiberoAway] = useState<Record<string, string>>({});
   const [timeouts, setTimeouts] = useState({ home: 0, away: 0 });
   const [subsCount, setSubsCount] = useState({ home: 0, away: 0 });
   const [subHistory, setSubHistory] = useState<HistorialCambioVoley[]>([]);
-  const [eventosPunto, setEventosPunto] = useState<EventoPuntoVoley[]>([]);
+  const [eventosPunto, setEventosPunto] = useState<EventoPuntoVoley[]>(
+    () => estadoInicial?.pointEvents ?? []
+  );
   const [historialUndo, setHistorialUndo] = useState<SnapshotVoley[]>([]);
   const [cambioLadoManual, setCambioLadoManual] = useState(false);
+
+  // Firmas digitales (DTs pre-partido + finales), confirmaciones de convocatoria en tiempo real
+  const [firmasOverride, setFirmasOverride] = useState<MapaFirmas>({});
+  const [modalDtAbierto, setModalDtAbierto] = useState(false);
+  const [confirmacionRealtime, setConfirmacionRealtime] = useState({
+    local: false,
+    visitante: false,
+  });
+  const [iniciandoPartido, setIniciandoPartido] = useState(false);
+  const [cerrandoSet, setCerrandoSet] = useState(false);
+  const [deshaciendo, setDeshaciendo] = useState(false);
+  const [modalFinalAbierto, setModalFinalAbierto] = useState<boolean>(() => {
+    const hayGanador = Boolean(
+      partidoTieneGanador(estadoInicial?.sets ?? [], formatoInicial)
+    );
+    return (
+      hayGanador &&
+      !finalizadoInicial &&
+      !soloLecturaBase &&
+      staffConfirmadoInicial &&
+      Boolean(estadoInicial?.pendienteCierreFinal)
+    );
+  });
+
+  const [prevConvocados, setPrevConvocados] = useState({
+    home: inicialesHome,
+    away: inicialesAway,
+  });
+  // Reflejar en vivo nuevas convocatorias confirmadas por los clubes (sin recargar la página)
+  if (prevConvocados.home !== inicialesHome || prevConvocados.away !== inicialesAway) {
+    setPrevConvocados({ home: inicialesHome, away: inicialesAway });
+    const idsHome = new Set([
+      ...posHome.filter((p): p is JugadorCanchaVoley => Boolean(p)).map((p) => p.id),
+      ...benchHome.map((b) => b.id),
+    ]);
+    const idsAway = new Set([
+      ...posAway.filter((p): p is JugadorCanchaVoley => Boolean(p)).map((p) => p.id),
+      ...benchAway.map((b) => b.id),
+    ]);
+    const nuevosHome = inicialesHome.filter((j) => !idsHome.has(j.id));
+    const nuevosAway = inicialesAway.filter((j) => !idsAway.has(j.id));
+    if (nuevosHome.length > 0) {
+      setBenchHome([...benchHome, ...nuevosHome].sort((a, b) => a.numero - b.numero));
+    }
+    if (nuevosAway.length > 0) {
+      setBenchAway([...benchAway, ...nuevosAway].sort((a, b) => a.numero - b.numero));
+    }
+  }
 
   // Colores dinámicos de camiseta (primario + secundario por equipo)
   const [colorLocalPrimario, setColorLocalPrimario] = useState<string>(
@@ -331,8 +457,122 @@ export function PlanillaVoleyEnVivo({
   const isSidesSwapped = (setIdx % 2 !== 0) !== cambioLadoManual;
   const setsGanados = useMemo(() => setsGanadosPorLado(sets), [sets]);
   const ganadorPartido = useMemo(() => partidoTieneGanador(sets, formatoSets), [sets, formatoSets]);
-  const partidoFinalizado = finalizadoInicial || Boolean(ganadorPartido);
+  const partidoCerradoOficial = finalizadoInicial || cierreOficialConfirmado;
+  const partidoFinalizado = partidoCerradoOficial || Boolean(ganadorPartido);
+  // Partido definido en cancha (ej. 2-0 en Bo3) pero aún sin firmas ni cierre oficial
+  const partidoDefinidoPendiente = Boolean(ganadorPartido) && !partidoCerradoOficial;
   const canchaExpandida = !sidebarIzqAbierto && !sidebarDerAbierto;
+
+  // Evaluación pura del cierre del set actual (Bo3 2-0 / 2-1, Bo5 3-x)
+  const evalCierre = useMemo(() => {
+    const previos = setsGanadosPorLado(sets.filter((_, i) => i !== setIdx));
+    return evaluarCierreSetVoley({
+      setsGanadosLocalPrevios: previos.home,
+      setsGanadosVisitantePrevios: previos.away,
+      bestOfSets: formatoSets,
+      setNumeroActual: setActual.numero,
+      puntosLocalActual: setActual.home,
+      puntosVisitanteActual: setActual.away,
+    });
+  }, [sets, setIdx, formatoSets, setActual.numero, setActual.home, setActual.away]);
+
+  const firmas = useMemo<MapaFirmas>(
+    () => ({
+      ...(estadoInicial?.firmas ?? {}),
+      ...(planilla.firmas ?? {}),
+      ...firmasOverride,
+    }),
+    [estadoInicial?.firmas, planilla.firmas, firmasOverride]
+  );
+
+  const confirmadaLocalEfectiva =
+    Boolean(planilla.convocatoriaConfirmadaLocal) ||
+    Boolean(planilla.confirmadaLocal) ||
+    confirmacionRealtime.local;
+  const confirmadaVisitanteEfectiva =
+    Boolean(planilla.convocatoriaConfirmadaVisitante) ||
+    Boolean(planilla.confirmadaVisitante) ||
+    confirmacionRealtime.visitante;
+
+  // Realtime: cuando un club confirma su convocatoria (o cambian titulares / estado del partido)
+  // la planilla se actualiza sin recargar la página.
+  const ultimoEstadoMatchRef = useRef<string>(`${planilla.statusPartido}|${planilla.liveStatus}`);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const programarRefresh = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => router.refresh(), 1000);
+    };
+
+    let supabase: ReturnType<typeof createLfsClient>;
+    try {
+      supabase = createLfsClient();
+    } catch {
+      return;
+    }
+
+    let canal = supabase
+      .channel(`planilla-voley-${planilla.matchId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "match_sheets",
+          filter: `match_id=eq.${planilla.matchId}`,
+        },
+        (payload) => {
+          const fila = payload.new as {
+            confirmada_local?: string | null;
+            confirmada_visitante?: string | null;
+          } | null;
+          if (fila && typeof fila === "object") {
+            setConfirmacionRealtime((prev) => ({
+              local: prev.local || Boolean(fila.confirmada_local),
+              visitante: prev.visitante || Boolean(fila.confirmada_visitante),
+            }));
+          }
+          programarRefresh();
+        }
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "matches",
+          filter: `id=eq.${planilla.matchId}`,
+        },
+        (payload) => {
+          const fila = payload.new as { status?: string; live_status?: string } | null;
+          const firmaEstado = `${fila?.status ?? ""}|${fila?.live_status ?? ""}`;
+          if (ultimoEstadoMatchRef.current !== firmaEstado) {
+            ultimoEstadoMatchRef.current = firmaEstado;
+            programarRefresh();
+          }
+        }
+      );
+
+    if (planilla.sheetId) {
+      canal = canal.on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "match_sheet_players",
+          filter: `sheet_id=eq.${planilla.sheetId}`,
+        },
+        programarRefresh
+      );
+    }
+
+    canal.subscribe();
+
+    return () => {
+      if (timer) clearTimeout(timer);
+      void supabase.removeChannel(canal);
+    };
+  }, [planilla.matchId, planilla.sheetId, router]);
 
   const fullRosterHome = useMemo(
     () =>
@@ -353,6 +593,35 @@ export function PlanillaVoleyEnVivo({
   const repetidosHome = useMemo(() => obtenerDorsalesRepetidos(fullRosterHome), [fullRosterHome]);
   const repetidosAway = useMemo(() => obtenerDorsalesRepetidos(fullRosterAway), [fullRosterAway]);
 
+  // Snapshot serializable que se persiste en matches.sheet_data (rotación, bancos, eventos, staff)
+  const armarSheetData = (p: {
+    sets: SetVoley[];
+    setIdx: number;
+    serving: LadoEquipo | null;
+    posHome: (JugadorCanchaVoley | null)[];
+    posAway: (JugadorCanchaVoley | null)[];
+    benchHome: JugadorCanchaVoley[];
+    benchAway: JugadorCanchaVoley[];
+    eventos: EventoPuntoVoley[];
+    colores?: { home: [string, string]; away: [string, string] };
+  }): Record<string, unknown> => ({
+    formatoSets,
+    sets: p.sets,
+    currentSetIdx: p.setIdx,
+    servingTeam: p.serving,
+    posHome: p.posHome,
+    posAway: p.posAway,
+    benchHome: p.benchHome,
+    benchAway: p.benchAway,
+    teamColors: p.colores ?? coloresEquipo,
+    pointEvents: p.eventos,
+    staffConfirmado,
+    staffArbitral: cuerpoArbitral,
+  });
+
+  const saqueTeamIdDe = (lado: LadoEquipo | null): string | null =>
+    lado === "home" ? planilla.homeTeamId : lado === "away" ? planilla.awayTeamId : null;
+
   // Sincronización con Supabase
   const sincronizarConServidor = async (
     nextSets: SetVoley[],
@@ -371,30 +640,22 @@ export function PlanillaVoleyEnVivo({
       matchId: planilla.matchId,
       formatoSets,
       setActual: nextSetIdx + 1,
-      saqueTeamId:
-        nextServing === "home"
-          ? planilla.homeTeamId
-          : nextServing === "away"
-            ? planilla.awayTeamId
-            : null,
+      saqueTeamId: saqueTeamIdDe(nextServing),
       sets: nextSets,
       homeTeamId: planilla.homeTeamId,
       awayTeamId: planilla.awayTeamId,
       statusPartido: statusOpcional,
-      sheetData: {
-        formatoSets,
+      sheetData: armarSheetData({
         sets: nextSets,
-        currentSetIdx: nextSetIdx,
-        servingTeam: nextServing,
+        setIdx: nextSetIdx,
+        serving: nextServing,
         posHome: nextPosHome,
         posAway: nextPosAway,
         benchHome: nextBenchHome,
         benchAway: nextBenchAway,
-        teamColors: coloresOverride ?? coloresEquipo,
-        pointEvents: nextEventos,
-        staffConfirmado,
-        staffArbitral: cuerpoArbitral,
-      },
+        eventos: nextEventos,
+        colores: coloresOverride,
+      }),
     });
     setGuardando(false);
   };
@@ -627,7 +888,11 @@ export function PlanillaVoleyEnVivo({
       (staffConfirmado && cuerpoArbitral.arbitroPrincipalNombre.trim()) ||
         cuerpoArbitral.arbitroPrincipalId
     );
-    const convOk = Boolean(planilla.confirmadaLocal) && Boolean(planilla.confirmadaVisitante);
+    const confLocal = confirmadaLocalEfectiva;
+    const confVisit = confirmadaVisitanteEfectiva;
+    // Verificado si ambos clubes confirmaron, o si ya se resolvió en mesa (6 titulares R5 / partido en curso o cerrado)
+    const convResueltoEnMesa = enVivo || partidoFinalizado || (r5HomeOk && r5AwayOk);
+    const convOk = (confLocal && confVisit) || convResueltoEnMesa;
 
     const faltantesR5: string[] = [];
     if (!r5HomeOk) faltantesR5.push(planilla.local);
@@ -650,8 +915,12 @@ export function PlanillaVoleyEnVivo({
         clave: "conv",
         titulo: "Convocatorias confirmadas",
         detalle: convOk
-          ? "Ambos clubes confirmaron su lista oficial"
-          : `Pendiente: ${[!planilla.confirmadaLocal ? planilla.local : null, !planilla.confirmadaVisitante ? planilla.visitante : null].filter(Boolean).join(" y ")}`,
+          ? confLocal && confVisit
+            ? "Ambos clubes confirmaron su lista oficial"
+            : enVivo || partidoFinalizado
+              ? "Convocatorias validadas en mesa (partido en curso o finalizado)"
+              : "Resuelto en mesa · 6 titulares R5 cargados en ambos equipos"
+          : `Pendiente: ${[!confLocal ? planilla.local : null, !confVisit ? planilla.visitante : null].filter(Boolean).join(" y ")}`,
         ok: convOk,
       },
       {
@@ -756,27 +1025,132 @@ export function PlanillaVoleyEnVivo({
     repetidosAway,
     staffConfirmado,
     cuerpoArbitral,
-    planilla.confirmadaLocal,
-    planilla.confirmadaVisitante,
+    confirmadaLocalEfectiva,
+    confirmadaVisitanteEfectiva,
+    enVivo,
+    partidoFinalizado,
     planilla.local,
     planilla.visitante,
   ]);
 
+  // Preflight reactivo unificado (useMatchPreflight)
+  const preflight = useMatchPreflight({
+    posHome,
+    posAway,
+    benchHome,
+    benchAway,
+    staff: {
+      ref1: cuerpoArbitral.arbitroPrincipalNombre,
+      ref2: cuerpoArbitral.segundoArbitroNombre,
+      scorer: cuerpoArbitral.planilleroNombre,
+      staffConfirmado,
+    },
+    firmas,
+    convocatoriaConfirmadaLocal: confirmadaLocalEfectiva,
+    convocatoriaConfirmadaVisitante: confirmadaVisitanteEfectiva,
+    partidoIniciado: enVivo,
+    partidoFinalizado,
+  });
+
   // Iniciar partido en vivo desde ChecklistPrePartidoVoley
-  const iniciarPartidoEnVivo = async () => {
-    setEnVivo(true);
-    await sincronizarConServidor(
+  // (si faltan firmas de DT, intercepta abriendo ModalFirmasDtPrePartido y continúa al firmar ambos)
+  const iniciarPartidoEnVivo = async (saltarCheckLocalDt = false) => {
+    if (iniciandoPartido || enVivo) return;
+    if (!saltarCheckLocalDt && !preflight.dtSignatures) {
+      const dtLocalFirmo = Boolean(firmas.dt_local?.firmo);
+      const dtVisitanteFirmo = Boolean(firmas.dt_visitante?.firmo);
+      const faltan = [!dtLocalFirmo ? "DT Local" : null, !dtVisitanteFirmo ? "DT Visitante" : null]
+        .filter(Boolean)
+        .join(" y ");
+      notificar("alerta", `Falta la firma digital de ${faltan} para pasar a EN VIVO.`);
+      setAutoIniciarTrasDt(true);
+      setModalDtAbierto(true);
+      return;
+    }
+
+    setIniciandoPartido(true);
+    const res = await iniciarPartidoVoleyAction({
+      matchId: planilla.matchId,
+      formatoSets,
       sets,
-      setIdx,
-      servingTeam,
-      posHome,
-      posAway,
-      benchHome,
-      benchAway,
-      eventosPunto,
-      "en_curso"
-    );
+      homeTeamId: planilla.homeTeamId,
+      awayTeamId: planilla.awayTeamId,
+      saqueTeamId: saqueTeamIdDe(servingTeam),
+      sheetData: armarSheetData({
+        sets,
+        setIdx,
+        serving: servingTeam,
+        posHome,
+        posAway,
+        benchHome,
+        benchAway,
+        eventos: eventosPunto,
+      }),
+    });
+    setIniciandoPartido(false);
+
+    if (!res.ok) {
+      notificar("alerta", res.error);
+      if (res.faltantes && res.faltantes.length > 0) {
+        setAutoIniciarTrasDt(true);
+        setModalDtAbierto(true);
+      }
+      return;
+    }
+
+    setAutoIniciarTrasDt(false);
+    setSets(res.sets);
+    setEnVivo(true);
     notificar("ok", "¡Partido EN VIVO! Ya podés sumar puntos con estadística individual.");
+  };
+
+  // Suspender partido → antepone sello de suspensión y abre el wizard de cierre con firmas
+  const handleSuspendMatch = () => {
+    if (
+      !window.confirm(
+        "⚠️ ¿Estás seguro de que querés SUSPENDER este partido?\n\nDeberás detallar el motivo en las observaciones y completar las firmas de la planilla."
+      )
+    ) {
+      return;
+    }
+    const hora = new Intl.DateTimeFormat("es-AR", {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+      timeZone: "America/Argentina/Buenos_Aires",
+    }).format(new Date());
+    const prefijo = `[PARTIDO SUSPENDIDO A LAS ${hora} HS] Razón: `;
+    setObservacionesCierre((prev) => (prev.trim() ? `${prev.trim()}\n\n${prefijo}` : prefijo));
+    setModoCierreModal("suspendido");
+    setAusenteTeamIdWo(null);
+    setModalFinalAbierto(true);
+  };
+
+  // Confirmar Walkover (W.O.) → sets 25-0 reglamentarios (2-0 o 3-0) y abre wizard de cierre
+  const handleConfirmWalkover = () => {
+    if (!woEquipoAusente) {
+      notificar("alerta", "Seleccioná qué equipo no se presentó (ausente por W.O.).");
+      return;
+    }
+    if (!woObservacionesInput.trim()) {
+      notificar("alerta", "Completá las observaciones reglamentarias antes de confirmar el W.O.");
+      return;
+    }
+    const ganadorWo: LadoEquipo = woEquipoAusente === "home" ? "away" : "home";
+    const nombreAusente = woEquipoAusente === "home" ? planilla.local : planilla.visitante;
+    const nombreGanadorWo = ganadorWo === "home" ? planilla.local : planilla.visitante;
+    const setsWo = generarSetsWalkoverVoley(formatoSets, ganadorWo);
+    const setsObjetivo = Math.ceil(formatoSets / 2);
+
+    setSets(setsWo);
+    setSetIdx(setsWo.length - 1);
+    setAusenteTeamIdWo(woEquipoAusente === "home" ? planilla.homeTeamId : planilla.awayTeamId);
+    setObservacionesCierre(
+      `[W.O.] ${nombreAusente} no se presentó al partido. Resultado por W.O.: ${nombreGanadorWo} gana ${setsObjetivo}-0.\n\n${woObservacionesInput.trim()}`
+    );
+    setModoCierreModal("wo");
+    setWoModalAbierto(false);
+    setModalFinalAbierto(true);
   };
 
   // Confirmar R5
@@ -815,8 +1189,23 @@ export function PlanillaVoleyEnVivo({
   ) => {
     setModalPuntoEquipo(null);
 
+    if (!enVivo) {
+      notificar("alerta", "Iniciá el partido EN VIVO desde el checklist antes de sumar puntos.");
+      return;
+    }
+    if (partidoCerradoOficial || setActual.finalizado) {
+      notificar(
+        "alerta",
+        "El set ya está cerrado. Si te equivocaste, tocá la X del aviso para deshacer el último punto."
+      );
+      return;
+    }
+
     if (puedeCerrarSetVoley(setActual.home, setActual.away, setIdx, formatoSets)) {
-      notificar("alerta", "Este set ya alcanzó el puntaje de cierre. Tocá 'Cerrar Set' para avanzar.");
+      notificar(
+        "alerta",
+        "Este set ya alcanzó el puntaje de cierre. Cerralo desde el aviso o tocá la X para deshacer el último punto."
+      );
       return;
     }
 
@@ -914,6 +1303,14 @@ export function PlanillaVoleyEnVivo({
     if (resEv.ok && resEv.eventId) {
       snap.ultimoEventoId = resEv.eventId;
     }
+    // Reemplazar el id local por el id real persistido (permite deshacer tras recargar la página)
+    const eventosFinal =
+      resEv.ok && resEv.eventId
+        ? nextEventos.map((ev) =>
+            ev.id === nuevoEvento.id ? { ...ev, id: resEv.eventId as string } : ev
+          )
+        : nextEventos;
+    if (eventosFinal !== nextEventos) setEventosPunto(eventosFinal);
     setHistorialUndo((prev) => [...prev.slice(-25), snap]);
 
     await sincronizarConServidor(
@@ -924,86 +1321,206 @@ export function PlanillaVoleyEnVivo({
       nextPosAway,
       nextBenchHome,
       nextBenchAway,
-      nextEventos,
+      eventosFinal,
       "en_curso"
     );
   };
 
-  // Deshacer último punto / rotación / salida líbero
+  // Deshacer último punto / rotación / salida líbero (funciona incluso al llegar a 25/15 o tras recargar)
+  const puedeDeshacerUltimo =
+    !soloLectura &&
+    !partidoCerradoOficial &&
+    (historialUndo.length > 0 || setActual.home > 0 || setActual.away > 0);
+
   const deshacerUltimo = async () => {
-    if (historialUndo.length === 0) return;
-    const ultimo = historialUndo[historialUndo.length - 1];
-    setHistorialUndo((prev) => prev.slice(0, -1));
-    setSets(ultimo.sets);
-    setSetIdx(ultimo.setIdx);
-    setPosHome(ultimo.posHome);
-    setPosAway(ultimo.posAway);
-    setBenchHome(ultimo.benchHome);
-    setBenchAway(ultimo.benchAway);
-    setServingTeam(ultimo.servingTeam);
-    setReemplazosLiberoHome(ultimo.reemplazosLiberoHome);
-    setReemplazosLiberoAway(ultimo.reemplazosLiberoAway);
-    const nextEventos = eventosPunto.slice(0, -1);
-    setEventosPunto(nextEventos);
+    if (deshaciendo || soloLectura || partidoCerradoOficial) return;
 
-    if (ultimo.ultimoEventoId) {
-      await eliminarEventoVoleyAction(planilla.matchId, ultimo.ultimoEventoId);
-    }
-    await sincronizarConServidor(
-      ultimo.sets,
-      ultimo.setIdx,
-      ultimo.servingTeam,
-      ultimo.posHome,
-      ultimo.posAway,
-      ultimo.benchHome,
-      ultimo.benchAway,
-      nextEventos
-    );
-    notificar("info", "Se deshizo el último punto y se restauró la rotación anterior.");
-  };
+    // Caso 1: tenemos snapshot en memoria (restaura puntaje + rotación + salida automática de Líbero)
+    if (historialUndo.length > 0) {
+      const ultimo = historialUndo[historialUndo.length - 1];
+      const nextEventos = eventosPunto.slice(0, -1);
 
-  // Cerrar set actual y pasar al descanso de 3 min (o fin de partido)
-  const cerrarSetActual = async () => {
-    if (!puedeCerrarSetVoley(setActual.home, setActual.away, setIdx, formatoSets)) {
-      const obj = puntajeObjetivoSet(setIdx, formatoSets);
-      notificar(
-        "alerta",
-        `Para cerrar el Set ${setIdx + 1} se necesitan ${obj} puntos con diferencia de 2.`
-      );
+      setDeshaciendo(true);
+      setHistorialUndo((prev) => prev.slice(0, -1));
+      setSets(ultimo.sets);
+      setSetIdx(ultimo.setIdx);
+      setPosHome(ultimo.posHome);
+      setPosAway(ultimo.posAway);
+      setBenchHome(ultimo.benchHome);
+      setBenchAway(ultimo.benchAway);
+      setServingTeam(ultimo.servingTeam);
+      setReemplazosLiberoHome(ultimo.reemplazosLiberoHome);
+      setReemplazosLiberoAway(ultimo.reemplazosLiberoAway);
+      setEventosPunto(nextEventos);
+      setModalFinalAbierto(false);
+
+      const resUndo = await deshacerUltimoPuntoVoleyAction({
+        matchId: planilla.matchId,
+        eventId: ultimo.ultimoEventoId ?? null,
+        formatoSets,
+        setIdx: ultimo.setIdx,
+        sets: ultimo.sets,
+        homeTeamId: planilla.homeTeamId,
+        awayTeamId: planilla.awayTeamId,
+        saqueTeamId: saqueTeamIdDe(ultimo.servingTeam),
+        sheetData: armarSheetData({
+          sets: ultimo.sets,
+          setIdx: ultimo.setIdx,
+          serving: ultimo.servingTeam,
+          posHome: ultimo.posHome,
+          posAway: ultimo.posAway,
+          benchHome: ultimo.benchHome,
+          benchAway: ultimo.benchAway,
+          eventos: nextEventos,
+        }),
+      });
+      setDeshaciendo(false);
+
+      if (!resUndo.ok) {
+        notificar("alerta", resUndo.error);
+        return;
+      }
+
+      setSets(resUndo.sets);
+      setSetIdx(resUndo.setIdx);
+      notificar("info", "Se deshizo el último punto y se restauró la rotación anterior.");
       return;
     }
 
-    const nextSets = sets.map((s, i) => (i === setIdx ? { ...s, finalizado: true } : s));
-    const ganador = partidoTieneGanador(nextSets, formatoSets);
+    // Caso 2: sin historial en memoria (p. ej. tras recargar página) -> revertir último punto del set actual
+    if (setActual.home === 0 && setActual.away === 0) return;
 
-    if (ganador || setIdx >= formatoSets - 1) {
-      setSets(nextSets);
-      await sincronizarConServidor(
-        nextSets,
+    const ultimoEventoSet = [...eventosPunto]
+      .reverse()
+      .find((ev) => ev.setNumber === setActual.numero);
+
+    let ladoARestar: LadoEquipo;
+    if (ultimoEventoSet) {
+      ladoARestar = ultimoEventoSet.scoringTeamId === planilla.homeTeamId ? "home" : "away";
+    } else if (setActual.home >= setActual.away) {
+      ladoARestar = "home";
+    } else {
+      ladoARestar = "away";
+    }
+
+    const nextSets: SetVoley[] = sets.map((s, i) =>
+      i === setIdx
+        ? {
+            ...s,
+            home: ladoARestar === "home" ? Math.max(0, s.home - 1) : s.home,
+            away: ladoARestar === "away" ? Math.max(0, s.away - 1) : s.away,
+            finalizado: false,
+            finalizadoAt: null,
+            duracionMin: null,
+          }
+        : s
+    );
+
+    const nextEventos = ultimoEventoSet
+      ? eventosPunto.filter((ev) => ev.id !== ultimoEventoSet.id)
+      : eventosPunto;
+
+    setDeshaciendo(true);
+    setSets(nextSets);
+    setEventosPunto(nextEventos);
+    setModalFinalAbierto(false);
+
+    const eventIdDb =
+      ultimoEventoSet && !ultimoEventoSet.id.startsWith("local-") ? ultimoEventoSet.id : null;
+
+    const resUndo = await deshacerUltimoPuntoVoleyAction({
+      matchId: planilla.matchId,
+      eventId: eventIdDb,
+      formatoSets,
+      setIdx,
+      sets: nextSets,
+      homeTeamId: planilla.homeTeamId,
+      awayTeamId: planilla.awayTeamId,
+      saqueTeamId: saqueTeamIdDe(servingTeam),
+      sheetData: armarSheetData({
+        sets: nextSets,
         setIdx,
-        servingTeam,
+        serving: servingTeam,
         posHome,
         posAway,
         benchHome,
         benchAway,
-        eventosPunto,
-        "jugado"
-      );
+        eventos: nextEventos,
+      }),
+    });
+    setDeshaciendo(false);
+
+    if (!resUndo.ok) {
+      notificar("alerta", resUndo.error);
+      return;
+    }
+
+    setSets(resUndo.sets);
+    setSetIdx(resUndo.setIdx);
+    notificar(
+      "info",
+      `Se revirtió el último punto de ${ladoARestar === "home" ? planilla.local : planilla.visitante}.`
+    );
+  };
+
+  // Cerrar set actual: en Bo3 2-0 / 2-1 o Bo5 3-x NO crea set extra ni descanso -> abre Modal de Finalización
+  const cerrarSetActual = async () => {
+    if (cerrandoSet || soloLectura) return;
+
+    if (!evalCierre.setListoParaCerrar) {
       notificar(
-        "ok",
-        `¡Partido finalizado! Ganó ${ganador === "home" ? planilla.local : planilla.visitante}.`
+        "alerta",
+        `Para cerrar el Set ${setActual.numero} se necesitan ${evalCierre.puntajeObjetivo} puntos con diferencia de 2.`
       );
       return;
     }
 
-    // Pasar al siguiente set y limpiar cancha para nuevo R5
-    const nextIdx = setIdx + 1;
-    const setsConNuevo = [...nextSets, { numero: nextIdx + 1, home: 0, away: 0, finalizado: false }];
     const resetHome = fullRosterHome.map((p) => ({ ...p, zona: undefined }));
     const resetAway = fullRosterAway.map((p) => ({ ...p, zona: undefined }));
 
-    setSets(setsConNuevo);
-    setSetIdx(nextIdx);
+    setCerrandoSet(true);
+    const res = await cerrarSetVoleyAction({
+      matchId: planilla.matchId,
+      formatoSets,
+      setIdx,
+      sets,
+      homeTeamId: planilla.homeTeamId,
+      awayTeamId: planilla.awayTeamId,
+      saqueTeamId: saqueTeamIdDe(servingTeam),
+      sheetData: armarSheetData({
+        sets,
+        setIdx,
+        serving: servingTeam,
+        posHome: evalCierre.cierraPartido ? posHome : Array(6).fill(null),
+        posAway: evalCierre.cierraPartido ? posAway : Array(6).fill(null),
+        benchHome: evalCierre.cierraPartido ? benchHome : resetHome,
+        benchAway: evalCierre.cierraPartido ? benchAway : resetAway,
+        eventos: eventosPunto,
+      }),
+    });
+    setCerrandoSet(false);
+
+    if (!res.ok) {
+      notificar("alerta", res.error);
+      return;
+    }
+
+    if (res.cierraPartido) {
+      setSets(res.sets);
+      setSetIdx(res.setIdx);
+      setTimerModal(null);
+      setModalPuntoEquipo(null);
+      setModalFinalAbierto(true);
+      notificar(
+        "ok",
+        `Set ${setActual.numero} cerrado (${setActual.home}-${setActual.away}). Completá las firmas finales para emitir la Planilla Oficial A4.`
+      );
+      return;
+    }
+
+    // El partido continúa: limpiar cancha para nuevo R5 e iniciar descanso reglamentario de 3 min
+    setSets(res.sets);
+    setSetIdx(res.setIdx);
     setPosHome(Array(6).fill(null));
     setPosAway(Array(6).fill(null));
     setBenchHome(resetHome);
@@ -1014,17 +1531,173 @@ export function PlanillaVoleyEnVivo({
     setSubsCount({ home: 0, away: 0 });
     setSubHistory([]);
     setTimerModal({ tipo: "descanso", restante: DURACION_DESCANSO_SET_SEG, minimizado: false });
+    notificar("ok", `Set ${setActual.numero} cerrado. Descanso reglamentario de 3 minutos.`);
+  };
 
-    await sincronizarConServidor(
-      setsConNuevo,
-      nextIdx,
-      servingTeam,
-      Array(6).fill(null),
-      Array(6).fill(null),
-      resetHome,
-      resetAway,
-      eventosPunto
+  // Resolver segundo árbitro y nombre del planillero de sesión para el Modal de Finalización
+  const segundoArbitroNombreEfectivo = useMemo(() => {
+    const desdeCuerpo = cuerpoArbitral.segundoArbitroNombre.trim();
+    if (desdeCuerpo) return desdeCuerpo;
+    const desdePlanilla = planilla.segundoArbitroNombre?.trim() ?? "";
+    if (desdePlanilla) return desdePlanilla;
+    const desdeInicial = estadoInicial?.segundoArbitroNombre?.trim() ?? "";
+    if (desdeInicial) return desdeInicial;
+    return null;
+  }, [
+    cuerpoArbitral.segundoArbitroNombre,
+    planilla.segundoArbitroNombre,
+    estadoInicial?.segundoArbitroNombre,
+  ]);
+
+  const tieneSegundoArbitro = Boolean(
+    segundoArbitroNombreEfectivo ||
+      planilla.tieneSegundoArbitro ||
+      estadoInicial?.tieneSegundoArbitro
+  );
+
+  const planilleroNombreSesionEfectivo = useMemo(() => {
+    return (
+      planilla.planilleroNombreSesion?.trim() ||
+      estadoInicial?.planilleroNombreSesion?.trim() ||
+      cuerpoArbitral.planilleroNombre.trim() ||
+      planilla.cuerpoTecnico?.planilleroNombre?.trim() ||
+      ""
     );
+  }, [
+    planilla.planilleroNombreSesion,
+    estadoInicial?.planilleroNombreSesion,
+    cuerpoArbitral.planilleroNombre,
+    planilla.cuerpoTecnico?.planilleroNombre,
+  ]);
+
+  const capitanLocalNombre = useMemo(
+    () => fullRosterHome.find((j) => j.esCapitan)?.nombre ?? "",
+    [fullRosterHome]
+  );
+  const capitanVisitanteNombre = useMemo(
+    () => fullRosterAway.find((j) => j.esCapitan)?.nombre ?? "",
+    [fullRosterAway]
+  );
+
+  const jugadoresDisponiblesDestacados = useMemo<JugadorDestacadoPartido[]>(() => {
+    const lista: JugadorDestacadoPartido[] = [];
+    const vistos = new Set<string>();
+    const agregar = (j: JugadorCanchaVoley, lado: LadoEquipo) => {
+      if (vistos.has(j.id)) return;
+      vistos.add(j.id);
+      lista.push({
+        playerId: j.id,
+        teamId: lado === "home" ? planilla.homeTeamId : planilla.awayTeamId,
+        lado,
+        equipoNombre: lado === "home" ? planilla.local : planilla.visitante,
+        nombre: j.nombre,
+        numero: j.numero,
+        fotoUrl: j.fotoUrl ?? null,
+      });
+    };
+    for (const j of fullRosterHome) agregar(j, "home");
+    for (const j of fullRosterAway) agregar(j, "away");
+    return lista;
+  }, [fullRosterHome, fullRosterAway, planilla.homeTeamId, planilla.awayTeamId, planilla.local, planilla.visitante]);
+
+  const destacadosSugeridos = useMemo<JugadorDestacadoPartido[]>(() => {
+    const conteo = new Map<string, number>();
+    for (const ev of eventosPunto) {
+      if (ev.scorerPlayerId && ev.origen !== "error_rival") {
+        conteo.set(ev.scorerPlayerId, (conteo.get(ev.scorerPlayerId) ?? 0) + 1);
+      }
+    }
+    return Array.from(conteo.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, MAX_DESTACADOS_PARTIDO)
+      .map(([id]) => jugadoresDisponiblesDestacados.find((j) => j.playerId === id))
+      .filter((j): j is JugadorDestacadoPartido => Boolean(j));
+  }, [eventosPunto, jugadoresDisponiblesDestacados]);
+
+  // Confirmar firmas del Modal Secuencial de 4 pasos y cerrar oficialmente la planilla
+  const finalizarPartidoConFirmas = async (
+    payload: PayloadFinalizacionVoley
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const res = await finalizarPartidoVoleyConFirmasAction({
+      matchId: planilla.matchId,
+      formatoSets,
+      sets,
+      homeTeamId: planilla.homeTeamId,
+      awayTeamId: planilla.awayTeamId,
+      observaciones: payload.observaciones,
+      tieneSegundoArbitro,
+      modoCierre: payload.modoCierre,
+      ausenteTeamId: payload.modoCierre === "wo" ? ausenteTeamIdWo : null,
+      destacados: payload.destacados,
+      firmas: {
+        capitan_local: payload.capitanLocal,
+        capitan_visitante: payload.capitanVisitante,
+        principal: payload.primerArbitro,
+        segundo_arbitro: tieneSegundoArbitro ? (payload.segundoArbitro ?? null) : null,
+        planillero: payload.planillero,
+      },
+      sheetData: armarSheetData({
+        sets,
+        setIdx,
+        serving: servingTeam,
+        posHome,
+        posAway,
+        benchHome,
+        benchAway,
+        eventos: eventosPunto,
+      }),
+    });
+
+    if (!res.ok) {
+      return { ok: false, error: res.error };
+    }
+
+    setFirmasOverride((prev) => ({
+      ...prev,
+      capitan_local: {
+        path: null,
+        nombre: payload.capitanLocal.nombre,
+        firmo: true,
+        firmadoAt: res.finalizadoAt,
+        dataUrl: payload.capitanLocal.dataUrl,
+      },
+      capitan_visitante: {
+        path: null,
+        nombre: payload.capitanVisitante.nombre,
+        firmo: true,
+        firmadoAt: res.finalizadoAt,
+        dataUrl: payload.capitanVisitante.dataUrl,
+      },
+      principal: {
+        path: null,
+        nombre: payload.primerArbitro.nombre,
+        firmo: true,
+        firmadoAt: res.finalizadoAt,
+        dataUrl: payload.primerArbitro.dataUrl,
+      },
+      ...(tieneSegundoArbitro && payload.segundoArbitro
+        ? {
+            segundo_arbitro: {
+              path: null,
+              nombre: payload.segundoArbitro.nombre,
+              firmo: true,
+              firmadoAt: res.finalizadoAt,
+              dataUrl: payload.segundoArbitro.dataUrl,
+            },
+          }
+        : {}),
+      planillero: {
+        path: null,
+        nombre: payload.planillero.nombre,
+        firmo: true,
+        firmadoAt: res.finalizadoAt,
+        dataUrl: payload.planillero.dataUrl,
+      },
+    }));
+    setCierreOficialConfirmado(true);
+    notificar("ok", "¡Planilla oficial cerrada y firmada! Ya podés imprimir o descargar el Acta A4.");
+    router.refresh();
+    return { ok: true };
   };
 
   // Tiempo muerto (30 segundos)
@@ -1128,6 +1801,11 @@ export function PlanillaVoleyEnVivo({
       teamId,
       playerId: jugador.id,
       sancion,
+      scoreHome: setActual.home,
+      scoreAway: setActual.away,
+      jugadorNombre: jugador.nombre,
+      jugadorNumero: jugador.numero,
+      equipoNombre: team === "home" ? planilla.local : planilla.visitante,
     });
 
     if (sancion === "roja") {
@@ -1606,19 +2284,73 @@ export function PlanillaVoleyEnVivo({
               </button>
             </TooltipFvf>
 
-            {!soloLectura && historialUndo.length > 0 && (
+            {puedeDeshacerUltimo && (
               <TooltipFvf
                 texto="Deshacer último punto"
                 detalle="Revierte el puntaje, la rotación y cualquier salida automática de Líbero"
               >
                 <button
                   type="button"
-                  onClick={deshacerUltimo}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-bold px-3 py-2 transition cursor-pointer"
+                  disabled={deshaciendo}
+                  onClick={() => void deshacerUltimo()}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-bold px-3 py-2 transition cursor-pointer disabled:opacity-50"
                 >
                   <Undo2 className="w-3.5 h-3.5" /> Deshacer
                 </button>
               </TooltipFvf>
+            )}
+
+            {/* Incidencias: Suspender Partido, Walkover (W.O.) y Homologación Admin */}
+            {!soloLectura && (
+              <>
+                <TooltipFvf
+                  texto="Suspender partido por incidencia"
+                  detalle="Registra motivo y hora de suspensión y abre el circuito de firmas"
+                >
+                  <button
+                    type="button"
+                    onClick={handleSuspendMatch}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-800 text-xs font-bold px-3 py-2 min-h-[40px] transition cursor-pointer"
+                  >
+                    <PauseCircle className="w-3.5 h-3.5" /> Suspender
+                  </button>
+                </TooltipFvf>
+
+                <TooltipFvf
+                  texto="Registrar Walkover (W.O.)"
+                  detalle="Genera sets 25-0 reglamentarios (2-0 o 3-0) y abre el cierre de planilla"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWoEquipoAusente(null);
+                      setWoObservacionesInput("");
+                      setWoModalAbierto(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-100 hover:bg-slate-200 text-[#1A2A44] text-xs font-bold px-3 py-2 min-h-[40px] transition cursor-pointer"
+                  >
+                    <Flag className="w-3.5 h-3.5 text-[#F97316]" /> W.O.
+                  </button>
+                </TooltipFvf>
+
+                {modoSecretaria && (
+                  <TooltipFvf
+                    texto="Homologación / Cierre Administrativo (Modo Secretaría)"
+                    detalle="Permite cerrar y homologar la planilla con contraseña de Administrador y sello forense"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setModoCierreModal("normal");
+                        setModalFinalAbierto(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#1A2A44] hover:bg-[#243B61] text-white text-xs font-black px-3.5 py-2 min-h-[40px] transition cursor-pointer shadow-xs"
+                    >
+                      <ShieldAlert className="w-3.5 h-3.5 text-[#F97316]" /> Homologar
+                    </button>
+                  </TooltipFvf>
+                )}
+              </>
             )}
 
             <TooltipFvf
@@ -1696,10 +2428,54 @@ export function PlanillaVoleyEnVivo({
         <ChecklistPrePartidoVoley
           items={checklistItems}
           partidoIniciado={enVivo}
-          partidoFinalizado={partidoFinalizado}
+          partidoFinalizado={partidoCerradoOficial}
           puedeCargar={!soloLectura}
           onIniciarPartido={() => void iniciarPartidoEnVivo()}
+          firmas={firmas}
+          nombreLocal={planilla.local}
+          nombreVisitante={planilla.visitante}
+          dtLocalNombreInicial={planilla.cuerpoTecnico?.dtLocal ?? ""}
+          dtVisitanteNombreInicial={planilla.cuerpoTecnico?.dtVisitante ?? ""}
+          onAbrirFirmasDt={() => setModalDtAbierto(true)}
+          r5Completo={
+            posHome.filter(Boolean).length === TITULARES_VOLEY &&
+            posAway.filter(Boolean).length === TITULARES_VOLEY
+          }
+          convocatoriaConfirmadaLocal={confirmadaLocalEfectiva}
+          convocatoriaConfirmadaVisitante={confirmadaVisitanteEfectiva}
+          iniciandoPartido={iniciandoPartido}
         />
+
+        {/* BANNER DESTACADO: PARTIDO CERRADO OFICIALMENTE -> ACCESO DIRECTO A PLANILLA OFICIAL A4 */}
+        {partidoCerradoOficial && (
+          <div className="rounded-3xl bg-gradient-to-r from-emerald-950 via-[#1A2A44] to-[#1A2A44] text-white border border-emerald-500/30 p-4 sm:p-5 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start sm:items-center gap-3 min-w-0">
+              <div className="w-11 h-11 rounded-2xl bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 flex items-center justify-center shrink-0">
+                <Trophy className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <span className="text-[10px] font-black uppercase tracking-[0.2em] text-emerald-300">
+                  Acta Oficial Sellada · FVF Voleibol
+                </span>
+                <h3 className="font-serif text-base sm:text-lg font-black leading-tight">
+                  Planilla cerrada · Resultado final {setsGanados.home} - {setsGanados.away} en sets
+                </h3>
+                <p className="text-xs text-slate-300 mt-0.5">
+                  Las firmas digitales y parciales están registrados. Ya podés imprimir o descargar
+                  el PDF en formato A4.
+                </p>
+              </div>
+            </div>
+            <Link
+              href={`/planilla-oficial/${planilla.matchId}`}
+              target="_blank"
+              className="min-h-[44px] px-5 py-2.5 rounded-2xl bg-[#F97316] hover:bg-[#EA580C] text-white text-xs font-black uppercase tracking-wider inline-flex items-center justify-center gap-2 shadow-lg shadow-orange-500/25 transition shrink-0"
+            >
+              <FileBadge className="w-4 h-4" />
+              Abrir Planilla Oficial A4
+            </Link>
+          </div>
+        )}
 
         {/* ÁREA PRINCIPAL: SIDEBAR IZQUIERDO + CANCHA & MARCADOR CENTRAL + SIDEBAR DERECHO */}
         <div
@@ -1712,6 +2488,148 @@ export function PlanillaVoleyEnVivo({
 
           {/* COLUMNA CENTRAL: MARCADOR + CANCHA EXPANSIBLE */}
           <div className="flex-1 min-w-0 flex flex-col gap-4">
+            {/* AVISO / BANNER DESTACADO DE CIERRE DE SET O PARTIDO CON BOTÓN CRUZ (X) PARA DESHACER ÚLTIMO PUNTO */}
+            <AnimatePresence>
+              {!soloLectura &&
+                !partidoCerradoOficial &&
+                ((evalCierre.setListoParaCerrar && !setActual.finalizado) ||
+                  partidoDefinidoPendiente) && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -10, scale: 0.98 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -10, scale: 0.98 }}
+                    role="region"
+                    aria-label="Aviso de cierre de set o partido"
+                    className={`relative rounded-3xl border-2 shadow-xl overflow-hidden ${
+                      evalCierre.cierraPartido || partidoDefinidoPendiente
+                        ? "bg-gradient-to-r from-[#1A2A44] via-[#22395E] to-[#1A2A44] border-[#F97316] text-white"
+                        : "bg-gradient-to-r from-emerald-900 via-emerald-800 to-teal-900 border-emerald-400 text-white"
+                    }`}
+                  >
+                    {/* Franja superior del aviso con etiqueta y botón visible CRUZ (X) para deshacer último punto por error */}
+                    <div className="flex items-center justify-between gap-3 px-4 py-2.5 bg-black/20 border-b border-white/10">
+                      <span className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-[0.18em] text-[#F97316]">
+                        <Trophy className="w-3.5 h-3.5" />
+                        {evalCierre.cierraPartido || partidoDefinidoPendiente
+                          ? `Partido definido · Bo${formatoSets} (${evalCierre.setsLocalProyectado}-${evalCierre.setsVisitanteProyectado} en sets)`
+                          : `Set ${setActual.numero} alcanzado · ${setActual.home} - ${setActual.away}`}
+                      </span>
+
+                      <TooltipFvf
+                        texto="Deshacer último punto por error"
+                        detalle="Revierte el último punto anotado y vuelve el marcador al punto anterior antes de confirmar el cierre"
+                        posicion="left"
+                      >
+                        <button
+                          type="button"
+                          disabled={deshaciendo || cerrandoSet}
+                          onClick={() => void deshacerUltimo()}
+                          aria-label="Deshacer último punto por error"
+                          className="min-h-[34px] min-w-[34px] px-2.5 rounded-xl bg-white/15 hover:bg-rose-500 text-white border border-white/25 inline-flex items-center justify-center gap-1 text-[11px] font-black transition cursor-pointer disabled:opacity-40"
+                        >
+                          <X className="w-4 h-4 stroke-[2.75]" />
+                          <span className="hidden sm:inline">Deshacer punto</span>
+                        </button>
+                      </TooltipFvf>
+                    </div>
+
+                    {/* Contenido principal + botón de cierre */}
+                    <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        {partidoDefinidoPendiente ? (
+                          <>
+                            <h3 className="font-serif text-base sm:text-lg font-black leading-tight">
+                              ¡Ganó {ganadorPartido === "home" ? planilla.local : planilla.visitante}{" "}
+                              ({setsGanados.home} - {setsGanados.away} en sets)!
+                            </h3>
+                            <p className="text-xs text-slate-200 mt-1">
+                              El parcial del set decisivo ya está guardado. Completá las firmas
+                              secuenciales para emitir la Planilla Oficial A4, o tocá la{" "}
+                              <strong>X</strong> arriba si el último punto fue cargado por error.
+                            </p>
+                          </>
+                        ) : evalCierre.cierraPartido ? (
+                          <>
+                            <h3 className="font-serif text-base sm:text-lg font-black leading-tight">
+                              ¡
+                              {evalCierre.ganadorPartido === "local"
+                                ? planilla.local
+                                : planilla.visitante}{" "}
+                              define el partido {evalCierre.setsLocalProyectado} -{" "}
+                              {evalCierre.setsVisitanteProyectado} en el Set {setActual.numero}!
+                            </h3>
+                            <p className="text-xs text-slate-200 mt-1">
+                              Parcial {setActual.home} - {setActual.away} en formato Bo{formatoSets}.
+                              Confirmá para guardar el set decisivo y abrir las firmas de cierre de
+                              planilla, o tocá la <strong>X</strong> arriba para deshacer el último
+                              punto.
+                            </p>
+                          </>
+                        ) : (
+                          <>
+                            <h3 className="font-serif text-base sm:text-lg font-black leading-tight">
+                              Set {setActual.numero} ganado por{" "}
+                              {evalCierre.ganadorSet === "local"
+                                ? planilla.local
+                                : planilla.visitante}{" "}
+                              ({setActual.home} - {setActual.away})
+                            </h3>
+                            <p className="text-xs text-emerald-100 mt-1">
+                              Confirmá para guardar el parcial e iniciar el descanso reglamentario de
+                              3 min, o tocá la <strong>X</strong> arriba para corregir el último
+                              punto.
+                            </p>
+                          </>
+                        )}
+                      </div>
+
+                      <div className="shrink-0">
+                        {partidoDefinidoPendiente ? (
+                          <TooltipFvf
+                            texto="Abrir Modal de Finalización y Firmas"
+                            detalle="Completa los 4 pasos de firmas (Capitanes, Árbitro/s y Planillero) y genera el Acta A4"
+                            posicion="left"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => setModalFinalAbierto(true)}
+                              className="w-full sm:w-auto min-h-[46px] px-5 py-2.5 rounded-2xl bg-[#F97316] hover:bg-[#EA580C] text-white text-xs font-black uppercase tracking-wider inline-flex items-center justify-center gap-2 shadow-lg shadow-orange-500/30 transition cursor-pointer"
+                            >
+                              <FileBadge className="w-4 h-4" />
+                              Firmar y Cerrar Planilla
+                            </button>
+                          </TooltipFvf>
+                        ) : (
+                          <TooltipFvf
+                            texto={evalCierre.etiquetaBotonCierre}
+                            detalle={
+                              evalCierre.cierraPartido
+                                ? "Cierra el set decisivo y abre automáticamente el Modal de Finalización de planilla"
+                                : "Guarda el parcial oficial e inicia el descanso reglamentario de 3 min"
+                            }
+                            posicion="left"
+                          >
+                            <button
+                              type="button"
+                              disabled={cerrandoSet || deshaciendo}
+                              onClick={() => void cerrarSetActual()}
+                              className={`w-full sm:w-auto min-h-[46px] px-5 py-2.5 rounded-2xl text-white text-xs font-black uppercase tracking-wider inline-flex items-center justify-center gap-2 shadow-lg transition cursor-pointer disabled:opacity-50 ${
+                                evalCierre.cierraPartido
+                                  ? "bg-[#F97316] hover:bg-[#EA580C] shadow-orange-500/30"
+                                  : "bg-emerald-500 hover:bg-emerald-400 shadow-emerald-950/30"
+                              }`}
+                            >
+                              <Trophy className="w-4 h-4" />
+                              {cerrandoSet ? "Guardando..." : evalCierre.etiquetaBotonCierre}
+                            </button>
+                          </TooltipFvf>
+                        )}
+                      </div>
+                    </div>
+                  </motion.div>
+                )}
+            </AnimatePresence>
+
             {/* MARCADOR DE SETS Y PUNTOS */}
             <div className="bg-gradient-to-br from-[#1A2A44] via-[#1E3354] to-[#1A2A44] text-white rounded-3xl p-4 md:p-5 shadow-xl border border-white/10">
               <div
@@ -1745,9 +2663,14 @@ export function PlanillaVoleyEnVivo({
                       >
                         <button
                           type="button"
-                          disabled={Boolean(ganadorPartido)}
+                          disabled={
+                            !enVivo ||
+                            Boolean(ganadorPartido) ||
+                            evalCierre.setListoParaCerrar ||
+                            partidoCerradoOficial
+                          }
                           onClick={() => setModalPuntoEquipo("home")}
-                          className="w-12 h-11 rounded-xl bg-[#F97316] hover:bg-[#EA580C] text-white font-black text-xl shadow-lg shadow-orange-500/30 active:scale-95 transition flex items-center justify-center disabled:opacity-40 cursor-pointer"
+                          className="w-12 h-11 rounded-xl bg-[#F97316] hover:bg-[#EA580C] text-white font-black text-xl shadow-lg shadow-orange-500/30 active:scale-95 transition flex items-center justify-center disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
                         >
                           <Plus className="w-5 h-5" />
                         </button>
@@ -1755,8 +2678,8 @@ export function PlanillaVoleyEnVivo({
                       <TooltipFvf texto="Deshacer último punto">
                         <button
                           type="button"
-                          disabled={historialUndo.length === 0}
-                          onClick={deshacerUltimo}
+                          disabled={!puedeDeshacerUltimo || deshaciendo}
+                          onClick={() => void deshacerUltimo()}
                           className="w-9 h-11 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold flex items-center justify-center disabled:opacity-30 transition cursor-pointer"
                         >
                           <Minus className="w-4 h-4" />
@@ -1824,18 +2747,42 @@ export function PlanillaVoleyEnVivo({
 
                   {!soloLectura && (
                     <div className="flex flex-wrap items-center justify-center gap-1.5 mt-1">
-                      {puedeCerrarSetVoley(setActual.home, setActual.away, setIdx, formatoSets) && (
+                      {evalCierre.setListoParaCerrar && !setActual.finalizado && !partidoCerradoOficial && (
                         <TooltipFvf
-                          texto={`Cerrar Set ${setActual.numero}`}
-                          detalle="Guarda el parcial oficial e inicia el descanso reglamentario de 3 min"
+                          texto={evalCierre.etiquetaBotonCierre}
+                          detalle={
+                            evalCierre.cierraPartido
+                              ? "Cierra el set decisivo y abre la finalización de planilla"
+                              : "Guarda el parcial oficial e inicia el descanso reglamentario de 3 min"
+                          }
                         >
                           <button
                             type="button"
-                            onClick={cerrarSetActual}
-                            className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-[11px] font-black uppercase tracking-wide shadow-md animate-pulse cursor-pointer"
+                            disabled={cerrandoSet || deshaciendo}
+                            onClick={() => void cerrarSetActual()}
+                            className={`px-3 py-1.5 rounded-xl text-white text-[11px] font-black uppercase tracking-wide shadow-md animate-pulse cursor-pointer disabled:opacity-50 ${
+                              evalCierre.cierraPartido
+                                ? "bg-[#F97316] hover:bg-[#EA580C]"
+                                : "bg-emerald-500 hover:bg-emerald-600"
+                            }`}
                           >
                             <Trophy className="w-3.5 h-3.5 inline mr-1" />
-                            Cerrar Set {setActual.numero}
+                            {evalCierre.etiquetaBotonCierre}
+                          </button>
+                        </TooltipFvf>
+                      )}
+                      {partidoDefinidoPendiente && (
+                        <TooltipFvf
+                          texto="Finalizar planilla y firmar"
+                          detalle="Abre el Modal de Finalización con los 4 pasos de firmas oficiales"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setModalFinalAbierto(true)}
+                            className="px-3 py-1.5 rounded-xl bg-[#F97316] hover:bg-[#EA580C] text-white text-[11px] font-black uppercase tracking-wide shadow-md animate-pulse cursor-pointer"
+                          >
+                            <FileBadge className="w-3.5 h-3.5 inline mr-1" />
+                            Cerrar Planilla
                           </button>
                         </TooltipFvf>
                       )}
@@ -1895,9 +2842,14 @@ export function PlanillaVoleyEnVivo({
                       >
                         <button
                           type="button"
-                          disabled={Boolean(ganadorPartido)}
+                          disabled={
+                            !enVivo ||
+                            Boolean(ganadorPartido) ||
+                            evalCierre.setListoParaCerrar ||
+                            partidoCerradoOficial
+                          }
                           onClick={() => setModalPuntoEquipo("away")}
-                          className="w-12 h-11 rounded-xl bg-[#F97316] hover:bg-[#EA580C] text-white font-black text-xl shadow-lg shadow-orange-500/30 active:scale-95 transition flex items-center justify-center disabled:opacity-40 cursor-pointer"
+                          className="w-12 h-11 rounded-xl bg-[#F97316] hover:bg-[#EA580C] text-white font-black text-xl shadow-lg shadow-orange-500/30 active:scale-95 transition flex items-center justify-center disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
                         >
                           <Plus className="w-5 h-5" />
                         </button>
@@ -1905,8 +2857,8 @@ export function PlanillaVoleyEnVivo({
                       <TooltipFvf texto="Deshacer último punto">
                         <button
                           type="button"
-                          disabled={historialUndo.length === 0}
-                          onClick={deshacerUltimo}
+                          disabled={!puedeDeshacerUltimo || deshaciendo}
+                          onClick={() => void deshacerUltimo()}
                           className="w-9 h-11 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold flex items-center justify-center disabled:opacity-30 transition cursor-pointer"
                         >
                           <Minus className="w-4 h-4" />
@@ -2001,6 +2953,242 @@ export function PlanillaVoleyEnVivo({
           onCerrar={() => {
             if (!modalArbitrosObligatorio) setModalArbitrosAbierto(false);
           }}
+        />
+      )}
+
+      {/* MODAL PRE-PARTIDO DE FIRMAS OBLIGATORIAS DE DIRECTORES TÉCNICOS (DT) */}
+      <ModalFirmasDtPrePartido
+        abierto={modalDtAbierto}
+        matchId={planilla.matchId}
+        nombreLocal={planilla.local}
+        nombreVisitante={planilla.visitante}
+        dtLocalNombreInicial={planilla.cuerpoTecnico?.dtLocal ?? ""}
+        dtVisitanteNombreInicial={planilla.cuerpoTecnico?.dtVisitante ?? ""}
+        firmas={firmas}
+        soloLectura={soloLectura || partidoCerradoOficial}
+        onFirmasActualizadas={(
+          nuevasFirmasDt: FirmasDtPrePartidoEstado,
+          mapaActualizado?: MapaFirmas
+        ) => {
+          if (mapaActualizado) {
+            setFirmasOverride((prev) => ({ ...prev, ...mapaActualizado }));
+          } else {
+            setFirmasOverride((prev) => ({
+              ...prev,
+              dt_local: {
+                path: nuevasFirmasDt.local.path ?? prev.dt_local?.path ?? null,
+                nombre: nuevasFirmasDt.local.nombre,
+                firmo: nuevasFirmasDt.local.firmo,
+                firmadoAt: nuevasFirmasDt.local.firmadoAt ?? null,
+                dataUrl: nuevasFirmasDt.local.imagenUrl ?? prev.dt_local?.dataUrl ?? null,
+              },
+              dt_visitante: {
+                path: nuevasFirmasDt.visitante.path ?? prev.dt_visitante?.path ?? null,
+                nombre: nuevasFirmasDt.visitante.nombre,
+                firmo: nuevasFirmasDt.visitante.firmo,
+                firmadoAt: nuevasFirmasDt.visitante.firmadoAt ?? null,
+                dataUrl: nuevasFirmasDt.visitante.imagenUrl ?? prev.dt_visitante?.dataUrl ?? null,
+              },
+            }));
+          }
+          router.refresh();
+          if (
+            autoIniciarTrasDt &&
+            nuevasFirmasDt.local.firmo &&
+            nuevasFirmasDt.visitante.firmo
+          ) {
+            setModalDtAbierto(false);
+            void iniciarPartidoEnVivo(true);
+          }
+        }}
+        onCerrar={() => {
+          setAutoIniciarTrasDt(false);
+          setModalDtAbierto(false);
+        }}
+      />
+
+      {/* MODAL DE WALKOVER (W.O.) */}
+      <AnimatePresence>
+        {woModalAbierto && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[130] bg-[#1A2A44]/80 backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={() => setWoModalAbierto(false)}
+          >
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white rounded-3xl shadow-2xl w-full max-w-md overflow-hidden border border-slate-200"
+            >
+              <div className="bg-gradient-to-r from-[#1A2A44] to-[#243B61] px-5 py-4 text-white flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Flag className="w-5 h-5 text-[#F97316]" />
+                  <div>
+                    <p className="text-[10px] font-black uppercase tracking-widest text-orange-300">
+                      Resolución reglamentaria FVF
+                    </p>
+                    <h3 className="font-serif text-lg font-black">Declarar Walkover (W.O.)</h3>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setWoModalAbierto(false)}
+                  className="min-h-[40px] min-w-[40px] rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="p-5 space-y-4">
+                <div>
+                  <p className="text-xs font-black text-[#1A2A44] mb-2">
+                    ¿Qué equipo NO se presentó? (se asigna {Math.ceil(formatoSets / 2)}-0 con
+                    parciales 25-0 al rival)
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(["home", "away"] as LadoEquipo[]).map((lado) => {
+                      const nombre = lado === "home" ? planilla.local : planilla.visitante;
+                      const sel = woEquipoAusente === lado;
+                      return (
+                        <button
+                          key={lado}
+                          type="button"
+                          onClick={() => setWoEquipoAusente(lado)}
+                          className={`min-h-[48px] px-3 py-2.5 rounded-2xl border text-xs font-black transition cursor-pointer ${
+                            sel
+                              ? "border-rose-500 bg-rose-50 text-rose-900 ring-2 ring-rose-200"
+                              : "border-slate-200 bg-slate-50 text-[#1A2A44] hover:border-slate-300"
+                          }`}
+                        >
+                          <span className="block text-[9px] uppercase tracking-wider opacity-70">
+                            Ausente ({lado === "home" ? "Local" : "Visitante"})
+                          </span>
+                          <span className="truncate block">{nombre}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="wo-obs-input"
+                    className="block text-xs font-black text-[#1A2A44] mb-1"
+                  >
+                    Observaciones del W.O. (obligatorias)
+                  </label>
+                  <textarea
+                    id="wo-obs-input"
+                    rows={3}
+                    value={woObservacionesInput}
+                    onChange={(e) => setWoObservacionesInput(e.target.value)}
+                    placeholder="Ej: Cumplido el tiempo reglamentario de tolerancia (15 min), el equipo no presentó mínimo de 6 jugadores."
+                    className="w-full rounded-2xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-[#1A2A44] focus:border-[#F97316] focus:outline-none resize-none"
+                  />
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setWoModalAbierto(false)}
+                    className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleConfirmWalkover}
+                    className="min-h-[44px] px-5 py-2 rounded-xl bg-[#F97316] hover:bg-orange-600 text-white text-xs font-black uppercase tracking-wider cursor-pointer"
+                  >
+                    Continuar a firmas W.O.
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* MODAL SECUENCIAL DE FINALIZACIÓN DE PARTIDO (4 PASOS OBLIGATORIOS + DESTACADOS + HOMOLOGACIÓN) */}
+      {modalFinalAbierto && (
+        <ModalFinalizacionVoley
+          abierto={modalFinalAbierto}
+          matchId={planilla.matchId}
+          localNombre={planilla.local}
+          visitanteNombre={planilla.visitante}
+          torneo={planilla.torneo}
+          categoria={planilla.categoria}
+          sets={sets}
+          formatoSets={formatoSets}
+          ganador={ganadorPartido}
+          modoCierre={modoCierreModal}
+          isAdminOverride={modoSecretaria}
+          jugadoresDisponibles={jugadoresDisponiblesDestacados}
+          destacadosIniciales={destacadosSugeridos}
+          observacionesIniciales={observacionesCierre}
+          capitanLocalNombreInicial={capitanLocalNombre}
+          capitanVisitanteNombreInicial={capitanVisitanteNombre}
+          primerArbitroNombreInicial={cuerpoArbitral.arbitroPrincipalNombre}
+          tieneSegundoArbitro={tieneSegundoArbitro}
+          segundoArbitroNombreInicial={segundoArbitroNombreEfectivo}
+          planilleroNombreSesion={planilleroNombreSesionEfectivo}
+          firmasPrevias={{
+            capitanLocal: firmas.capitan_local?.dataUrl ?? null,
+            capitanVisitante: firmas.capitan_visitante?.dataUrl ?? null,
+            primerArbitro: firmas.principal?.dataUrl ?? null,
+            segundoArbitro: firmas.segundo_arbitro?.dataUrl ?? null,
+            planillero: firmas.planillero?.dataUrl ?? null,
+          }}
+          onConfirmarCierre={finalizarPartidoConFirmas}
+          onHomologarAdmin={
+            modoSecretaria
+              ? async (payload: PayloadHomologacionAdminVoley) => {
+                  const setsGan = setsGanadosPorLado(sets);
+                  const res = await homologateMatchSheetAction({
+                    matchId: planilla.matchId,
+                    passwordInput: payload.passwordInput,
+                    adminNotes: payload.adminNotes,
+                    adminSignature: payload.adminSignature,
+                    homeScore: setsGan.home,
+                    awayScore: setsGan.away,
+                    status:
+                      payload.modoCierre === "wo"
+                        ? "wo"
+                        : payload.modoCierre === "suspendido"
+                          ? "suspendido"
+                          : "jugado",
+                    finalSheetData: {
+                      ...armarSheetData({
+                        sets,
+                        setIdx,
+                        serving: servingTeam,
+                        posHome,
+                        posAway,
+                        benchHome,
+                        benchAway,
+                        eventos: eventosPunto,
+                      }),
+                      observaciones: payload.observaciones,
+                      destacados: payload.destacados,
+                      firmas,
+                    },
+                  });
+                  if (!res.success) {
+                    return { ok: false, error: res.error };
+                  }
+                  setCierreOficialConfirmado(true);
+                  setModalFinalAbierto(false);
+                  setEnVivo(false);
+                  notificar("ok", "¡Planilla homologada oficialmente por Secretaría FVF!");
+                  router.refresh();
+                  return { ok: true };
+                }
+              : undefined
+          }
+          onCerrar={() => setModalFinalAbierto(false)}
         />
       )}
 

@@ -2,9 +2,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { X, Users, Save, AlertTriangle, LoaderCircle, Info, Camera, Paperclip } from "lucide-react";
+import { X, Users, Save, AlertTriangle, LoaderCircle, Info, Camera, Paperclip, DollarSign, CheckCircle2 } from "lucide-react";
 import { inscribirJugador } from "@/lib/actions/equipos.actions";
-import { DOCUMENTOS_INSCRIPCION } from "@/lib/core/rules/jugadoresRules";
+import { DOCUMENTOS_INSCRIPCION, validarMontoAbonadoInscripcion } from "@/lib/core/rules/jugadoresRules";
+import { formatoPesos } from "@/lib/core/tesoreria/money";
+import { InputPesosAr } from "@/components/tesoreria/InputPesosAr";
 
 /**
  * PANEL LATERAL DE INSCRIPCIÓN DE JUGADOR
@@ -18,6 +20,7 @@ interface Category {
   id: string;
   name: string;
   level_hierarchy: number;
+  monto_inscripcion?: number | null;
 }
 
 interface Props {
@@ -27,6 +30,7 @@ interface Props {
   abierto: boolean;
   onCerrar: () => void;
   categoriaFija?: Category;
+  esAdmin?: boolean;
 }
 
 export function PanelInscribirJugador({
@@ -36,6 +40,7 @@ export function PanelInscribirJugador({
   abierto,
   onCerrar,
   categoriaFija,
+  esAdmin = false,
 }: Props) {
   const router = useRouter();
   const inputFotoRef = useRef<HTMLInputElement>(null);
@@ -45,9 +50,34 @@ export function PanelInscribirJugador({
   const [foto, setFoto] = useState<File | null>(null);
   const [fotoPreview, setFotoPreview] = useState<string | null>(null);
   const [documentos, setDocumentos] = useState<Record<string, File | null>>({});
+  const [montoAbonado, setMontoAbonado] = useState<number>(0);
+  const [adminResolucion, setAdminResolucion] = useState<"tramite_pendiente" | "habilitar_en_deuda" | "aprobar_directo">("tramite_pendiente");
+  const [prevSync, setPrevSync] = useState<{ abierto: boolean; fijaId: string | undefined }>({
+    abierto: false,
+    fijaId: categoriaFija?.id,
+  });
   const [confirmacionFaltantes, setConfirmacionFaltantes] = useState<string[] | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [cargando, setCargando] = useState(false);
+
+  if (prevSync.abierto !== abierto || prevSync.fijaId !== categoriaFija?.id) {
+    setPrevSync({ abierto, fijaId: categoriaFija?.id });
+    if (abierto) {
+      setCategoriaId(categoriaFija?.id ?? "");
+      setFoto(null);
+      setFotoPreview(null);
+      setDocumentos({});
+      setMontoAbonado(0);
+      setAdminResolucion("tramite_pendiente");
+      setSubmitError(null);
+      setConfirmacionFaltantes(null);
+    }
+  }
+
+  const categoriaActual =
+    categoriaFija ?? categories.find((c) => c.id === categoriaId) ?? null;
+  const arancelCategoria = Math.max(0, Number(categoriaActual?.monto_inscripcion ?? 0));
+  const saldoPendiente = Math.max(0, Math.round((arancelCategoria - montoAbonado) * 100) / 100);
 
   // Cerrar con la tecla Escape
   useEffect(() => {
@@ -65,18 +95,6 @@ export function PanelInscribirJugador({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [abierto, confirmacionFaltantes, onCerrar]);
 
-  // Al abrir el panel con categoría fija, preseleccionarla
-  useEffect(() => {
-    if (abierto) {
-      setCategoriaId(categoriaFija?.id ?? "");
-      setFoto(null);
-      setFotoPreview(null);
-      setDocumentos({});
-      setSubmitError(null);
-      setConfirmacionFaltantes(null);
-    }
-  }, [abierto, categoriaFija]);
-
   function tomarFoto(archivo: File | null) {
     if (fotoPreview) URL.revokeObjectURL(fotoPreview);
     setFoto(archivo);
@@ -92,6 +110,14 @@ export function PanelInscribirJugador({
     const categoriaElegida = categoriaFija?.id ?? categoriaId;
     const formData = new FormData(formRef.current);
     formData.append("categoryIds", categoriaElegida);
+    formData.set("monto_abonado", String(montoAbonado));
+    if (esAdmin) {
+      const resAdmin =
+        arancelCategoria > 0 && montoAbonado >= arancelCategoria && adminResolucion === "habilitar_en_deuda"
+          ? "aprobar_directo"
+          : adminResolucion;
+      formData.set("admin_resolucion", resAdmin);
+    }
     if (foto) {
       formData.set("foto", foto);
     }
@@ -114,6 +140,7 @@ export function PanelInscribirJugador({
     tomarFoto(null);
     setCategoriaId(categoriaFija?.id ?? "");
     setDocumentos({});
+    setMontoAbonado(0);
     formRef.current.reset();
     onCerrar();
     router.refresh();
@@ -130,6 +157,16 @@ export function PanelInscribirJugador({
     }
     if (!foto) {
       setSubmitError("Falta la foto del jugador (obligatoria para inscribirlo).");
+      return;
+    }
+
+    const validacionPago = validarMontoAbonadoInscripcion({
+      arancel: arancelCategoria,
+      montoAbonado,
+      tieneComprobante: Boolean(documentos["comprobante_federacion"]),
+    });
+    if (!validacionPago.ok) {
+      setSubmitError(validacionPago.error ?? "Revisá el monto abonado de inscripción.");
       return;
     }
 
@@ -378,6 +415,7 @@ export function PanelInscribirJugador({
                   value={categoriaId}
                   onChange={(e) => {
                     setCategoriaId(e.target.value);
+                    setMontoAbonado(0);
                     setSubmitError(null);
                   }}
                   required
@@ -387,9 +425,141 @@ export function PanelInscribirJugador({
                   {categories.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name}
+                      {Number(c.monto_inscripcion ?? 0) > 0
+                        ? ` (${formatoPesos(Number(c.monto_inscripcion))})`
+                        : ""}
                     </option>
                   ))}
                 </select>
+              </div>
+            )}
+
+            {/* Arancel de inscripción, monto abonado y saldo pendiente */}
+            {categoriaActual && (
+              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex flex-col gap-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-black text-[#1A2A44] flex items-center gap-1.5">
+                    <DollarSign className="w-4 h-4 text-[#F97316]" />
+                    Arancel de inscripción ({categoriaActual.name})
+                  </span>
+                  <span className="text-sm font-mono font-black text-[#1A2A44] bg-white border border-slate-200 px-2.5 py-0.5 rounded-lg">
+                    {arancelCategoria > 0 ? formatoPesos(arancelCategoria) : "Sin arancel ($ 0)"}
+                  </span>
+                </div>
+
+                {arancelCategoria > 0 && (
+                  <>
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <label
+                          htmlFor="input-monto-abonado-inscripcion"
+                          className="text-[11px] font-bold text-slate-700"
+                        >
+                          Saldo / monto que abonás con este trámite
+                        </label>
+                        <div className="flex flex-wrap gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setMontoAbonado(arancelCategoria)}
+                            className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 hover:bg-emerald-200 transition"
+                          >
+                            Total ({formatoPesos(arancelCategoria)})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setMontoAbonado(Math.round((arancelCategoria / 2) * 100) / 100)
+                            }
+                            className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-orange-100 text-orange-900 hover:bg-orange-200 transition"
+                          >
+                            1° pago 50% ({formatoPesos(arancelCategoria / 2)})
+                          </button>
+                          {montoAbonado > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setMontoAbonado(0)}
+                              className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-200 text-slate-700 hover:bg-slate-300 transition"
+                            >
+                              $ 0
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <InputPesosAr
+                        id="input-monto-abonado-inscripcion"
+                        name="monto_abonado_visible"
+                        value={montoAbonado}
+                        onChange={setMontoAbonado}
+                        min={0}
+                        max={arancelCategoria}
+                        placeholder="Ej: 15.000 (si abonás en 2 pagos)"
+                      />
+                    </div>
+
+                    <div
+                      className={`rounded-xl px-3 py-2.5 border text-xs flex items-center justify-between gap-2 ${
+                        saldoPendiente === 0
+                          ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+                          : "bg-amber-50 border-amber-200 text-amber-900"
+                      }`}
+                    >
+                      <span className="font-bold flex items-center gap-1.5">
+                        {saldoPendiente === 0 ? (
+                          <>
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                            Saldo restante a pagar:
+                          </>
+                        ) : (
+                          <>
+                            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                            Saldo restante a pagar:
+                          </>
+                        )}
+                      </span>
+                      <span className="font-mono font-black text-sm">
+                        {formatoPesos(saldoPendiente)}
+                      </span>
+                    </div>
+
+                    <p className="text-[10px] text-slate-500 leading-relaxed">
+                      Si el jugador realiza el pago en 2 veces, indicá acá lo que abonás hoy y subí el comprobante. Al revisarlo en Trámites, la Federación registrará el cobro y generará el cargo por el saldo pendiente en Tesorería.
+                    </p>
+
+                    {esAdmin && (
+                      <div className="border-t border-slate-200 pt-2.5 flex flex-col gap-1.5">
+                        <span className="text-[11px] font-bold text-slate-700">
+                          Resolución inicial (Admin):
+                        </span>
+                        <select
+                          value={adminResolucion}
+                          onChange={(e) =>
+                            setAdminResolucion(
+                              e.target.value as
+                                | "tramite_pendiente"
+                                | "habilitar_en_deuda"
+                                | "aprobar_directo"
+                            )
+                          }
+                          className="bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-[#1A2A44]"
+                        >
+                          <option value="tramite_pendiente">
+                            Enviar a Trámites como Pendiente (para gestionar cobro allí)
+                          </option>
+                          {saldoPendiente === 0 ? (
+                            <option value="aprobar_directo">
+                              Aprobar Activo y registrar cobro en Tesorería ahora
+                            </option>
+                          ) : (
+                            <option value="habilitar_en_deuda">
+                              Habilitar Con Deuda y generar cargo en Tesorería ahora
+                            </option>
+                          )}
+                        </select>
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
             )}
           </div>

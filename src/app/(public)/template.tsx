@@ -1,7 +1,18 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useSyncExternalStore, type ReactNode } from "react";
 import { motion } from "motion/react";
+
+const suscribirNop = () => () => {};
+
+function leerDireccionNavegacion(): number {
+  try {
+    const saved = Number(sessionStorage.getItem("fvf_nav_dir") ?? "1");
+    return saved === -1 || saved === 1 ? saved : 1;
+  } catch {
+    return 1;
+  }
+}
 
 /**
  * TEMPLATE DE DESLIZAMIENTO FLUIDO ENTRE PESTAÑAS PÚBLICAS — FVF
@@ -10,16 +21,7 @@ import { motion } from "motion/react";
  * sin remontar la barra superior (`layout.tsx`).
  */
 export default function PublicSlideTemplate({ children }: { children: ReactNode }) {
-  const [dir, setDir] = useState<number>(1);
-
-  useEffect(() => {
-    try {
-      const saved = Number(sessionStorage.getItem("fvf_nav_dir") ?? "1");
-      if (saved === -1 || saved === 1) setDir(saved);
-    } catch {
-      // default 1
-    }
-  }, []);
+  const dir = useSyncExternalStore(suscribirNop, leerDireccionNavegacion, () => 1);
 
   return (
     <motion.div

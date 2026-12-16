@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   Send,
   Paperclip,
@@ -15,6 +15,9 @@ import {
   Lock,
   Search,
   ChevronUp,
+  Copy,
+  ExternalLink,
+  PenLine,
 } from "lucide-react";
 import { createLfsClient } from "@/lib/infrastructure/supabase/client";
 import {
@@ -28,6 +31,10 @@ import {
   esComunicado,
   bloqueaRespuestas,
   textoPlanoDeHtml,
+  partesFechaArg,
+  horaCortaArg,
+  fechaCompletaSinAnioArg,
+  etiquetaDiaChatArg,
 } from "@/lib/core/rules/mensajeriaRules";
 
 /**
@@ -62,35 +69,277 @@ interface VentanaChatProps {
   onVolver?: () => void; // solo se usa en móvil (panel admin)
 }
 
-function horaCorta(iso: string) {
-  return new Intl.DateTimeFormat("es-AR", {
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(new Date(iso));
+const suscribirNop = () => () => {};
+
+const REGEX_LINK_FIRMA_UNICO =
+  /(?:https?:\/\/[^\s"'<>]+)?(\/firmar-pase\/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[a-zA-Z0-9_-]{12,64}))/i;
+
+const REGEX_LINK_FIRMA_SPLIT =
+  /((?:https?:\/\/[^\s"'<>]+)?\/firmar-pase\/(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[a-zA-Z0-9_-]{12,64}))/gi;
+
+interface DatosLinkFirmaChat {
+  esTarjetaOficial: boolean;
+  rutaRelativa: string;
+  token: string;
+  jugador?: string;
+  clubOrigen?: string;
+  clubDestino?: string;
+  venceHoras: number;
 }
 
-function fechaCompleta(iso: string) {
-  return new Intl.DateTimeFormat("es-AR", {
-    day: "numeric",
-    month: "long",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(new Date(iso));
+function extraerTokenYRutaDeTexto(texto: string): { rutaRelativa: string; token: string } | null {
+  const match = REGEX_LINK_FIRMA_UNICO.exec(texto);
+  if (!match) return null;
+  return { rutaRelativa: match[1], token: match[2] };
 }
 
-function etiquetaFecha(iso: string) {
-  const fecha = new Date(iso);
-  const hoy = new Date();
-  const ayer = new Date();
-  ayer.setDate(hoy.getDate() - 1);
-  const misma = (a: Date, b: Date) => a.toDateString() === b.toDateString();
-  if (misma(fecha, hoy)) return "Hoy";
-  if (misma(fecha, ayer)) return "Ayer";
-  return new Intl.DateTimeFormat("es-AR", {
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-  }).format(fecha);
+function extraerLinkFirma(metadata: unknown, body: string | null): DatosLinkFirmaChat | null {
+  const obj =
+    metadata && typeof metadata === "object" && !Array.isArray(metadata)
+      ? (metadata as Record<string, unknown>)
+      : null;
+
+  const esTarjetaOficial = obj?.tipo === "link_firma_pase";
+  const tokenMeta =
+    typeof obj?.firma_token === "string" && obj.firma_token.trim().length > 0
+      ? obj.firma_token.trim()
+      : null;
+  const urlMeta =
+    typeof obj?.firma_url === "string" && obj.firma_url.trim().length > 0
+      ? obj.firma_url.trim()
+      : null;
+
+  let rutaRelativa: string | null = null;
+  let token: string | null = tokenMeta;
+
+  if (tokenMeta) {
+    rutaRelativa = `/firmar-pase/${tokenMeta}`;
+  } else if (urlMeta) {
+    const desdeUrl = extraerTokenYRutaDeTexto(urlMeta);
+    if (desdeUrl) {
+      rutaRelativa = desdeUrl.rutaRelativa;
+      token = desdeUrl.token;
+    }
+  }
+
+  if (!rutaRelativa && body) {
+    const desdeBody = extraerTokenYRutaDeTexto(body);
+    if (desdeBody) {
+      rutaRelativa = desdeBody.rutaRelativa;
+      token = desdeBody.token;
+    }
+  }
+
+  if (!rutaRelativa || !token) return null;
+
+  return {
+    esTarjetaOficial,
+    rutaRelativa,
+    token,
+    jugador:
+      typeof obj?.jugador === "string" && obj.jugador.trim().length > 0
+        ? obj.jugador.trim()
+        : undefined,
+    clubOrigen:
+      typeof obj?.club_origen === "string" && obj.club_origen.trim().length > 0
+        ? obj.club_origen.trim()
+        : undefined,
+    clubDestino:
+      typeof obj?.club_destino === "string" && obj.club_destino.trim().length > 0
+        ? obj.club_destino.trim()
+        : undefined,
+    venceHoras:
+      typeof obj?.vence_horas === "number" && Number.isFinite(obj.vence_horas) && obj.vence_horas > 0
+        ? obj.vence_horas
+        : 72,
+  };
+}
+
+/** Convierte URLs `/firmar-pase/<token>` en enlaces clickeables dentro de texto plano. */
+function TextoConLinksFirma({
+  texto,
+  esMio,
+}: {
+  texto: string;
+  esMio: boolean;
+}) {
+  const partes = texto.split(REGEX_LINK_FIRMA_SPLIT);
+  return (
+    <p className="text-sm whitespace-pre-wrap break-words leading-snug">
+      {partes.map((parte, idx) => {
+        const encontrado = extraerTokenYRutaDeTexto(parte);
+        if (!encontrado) return <span key={idx}>{parte}</span>;
+        return (
+          <a
+            key={idx}
+            href={encontrado.rutaRelativa}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={`underline underline-offset-2 font-semibold break-all transition ${
+              esMio
+                ? "text-orange-200 hover:text-white"
+                : "text-purple-700 hover:text-purple-900"
+            }`}
+          >
+            {parte}
+          </a>
+        );
+      })}
+    </p>
+  );
+}
+
+/** Bloque interactivo para abrir y copiar el link de firma sin hydration mismatch. */
+function AccionesLinkFirmaChat({
+  rutaRelativa,
+  esMio,
+  enTarjeta = false,
+}: {
+  rutaRelativa: string;
+  esMio: boolean;
+  enTarjeta?: boolean;
+}) {
+  const [copiado, setCopiado] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  async function copiarLink() {
+    const urlCompleta = `${window.location.origin}${rutaRelativa}`;
+    try {
+      await navigator.clipboard.writeText(urlCompleta);
+      setCopiado(true);
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(() => setCopiado(false), 2500);
+    } catch {
+      window.prompt("Copiá el link de firma:", urlCompleta);
+    }
+  }
+
+  const temaOscuro = !enTarjeta && esMio;
+
+  return (
+    <div
+      className={`rounded-xl p-2.5 flex flex-col gap-2 border ${
+        temaOscuro
+          ? "bg-white/10 border-white/20"
+          : "bg-purple-50/80 border-purple-200"
+      }`}
+    >
+      <a
+        href={rutaRelativa}
+        target="_blank"
+        rel="noopener noreferrer"
+        className={`text-[11px] font-mono break-all underline underline-offset-2 transition ${
+          temaOscuro
+            ? "text-orange-100 hover:text-white"
+            : "text-purple-800 hover:text-purple-950"
+        }`}
+      >
+        {rutaRelativa}
+      </a>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <button
+          type="button"
+          onClick={copiarLink}
+          className={`text-[11px] font-bold px-2.5 py-1.5 rounded-lg border transition inline-flex items-center gap-1.5 cursor-pointer ${
+            copiado
+              ? temaOscuro
+                ? "border-emerald-300/60 bg-emerald-500/25 text-emerald-100"
+                : "border-emerald-300 bg-emerald-50 text-emerald-700"
+              : temaOscuro
+                ? "border-white/25 bg-white/10 text-white hover:bg-white/20"
+                : "border-purple-300 bg-white text-purple-700 hover:bg-purple-100/60"
+          }`}
+        >
+          {copiado ? (
+            <Check className="w-3.5 h-3.5 shrink-0" />
+          ) : (
+            <Copy className="w-3.5 h-3.5 shrink-0" />
+          )}
+          {copiado ? "Copiado" : "Copiar link de firma"}
+        </button>
+        <a
+          href={rutaRelativa}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={`text-[11px] font-bold px-2.5 py-1.5 rounded-lg transition inline-flex items-center gap-1.5 ${
+            temaOscuro
+              ? "bg-[#F97316] text-white hover:bg-[#EA580C]"
+              : "bg-purple-600 text-white hover:bg-purple-700"
+          }`}
+        >
+          <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+          Abrir firma
+        </a>
+      </div>
+    </div>
+  );
+}
+
+/** Tarjeta destacada dentro del chat para mensajes oficiales con link de firma de pase. */
+function TarjetaLinkFirma({
+  mensaje,
+  datos,
+  esMio,
+  esHtml,
+}: {
+  mensaje: Mensaje;
+  datos: DatosLinkFirmaChat;
+  esMio: boolean;
+  esHtml: boolean;
+}) {
+  return (
+    <div className="w-full max-w-[90%] sm:max-w-[78%]">
+      <div className="rounded-2xl overflow-hidden border border-purple-200 shadow-md bg-white">
+        <div className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-[#1A2A44] via-[#27385C] to-purple-800 text-white flex-wrap">
+          <PenLine className="w-4 h-4 text-[#F97316] shrink-0" />
+          <span className="text-[10px] font-black uppercase tracking-[0.14em]">
+            Link de firma de pase
+          </span>
+          <span className="ml-auto text-[10px] font-bold bg-white/15 px-2 py-0.5 rounded-full shrink-0">
+            Vigencia {datos.venceHoras} hs
+          </span>
+        </div>
+        <div className="px-4 py-3 flex flex-col gap-2.5 text-[#1A2A44]">
+          {(datos.jugador || datos.clubOrigen || datos.clubDestino) && (
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+              {datos.jugador && <span className="font-bold text-[#1A2A44]">{datos.jugador}</span>}
+              {(datos.clubOrigen || datos.clubDestino) && (
+                <span className="text-slate-500">
+                  {datos.clubOrigen ?? "Club origen"} →{" "}
+                  <strong className="text-[#1A2A44]">{datos.clubDestino ?? "Club destino"}</strong>
+                </span>
+              )}
+            </div>
+          )}
+          {mensaje.body &&
+            (esHtml ? (
+              <div
+                className="prose-fvf text-sm text-slate-700 leading-relaxed"
+                dangerouslySetInnerHTML={{ __html: mensaje.body }}
+              />
+            ) : (
+              <TextoConLinksFirma texto={mensaje.body} esMio={false} />
+            ))}
+          <AccionesLinkFirmaChat rutaRelativa={datos.rutaRelativa} esMio={false} enTarjeta />
+          <div className="flex items-center justify-end gap-1 text-slate-400">
+            <span className="text-[10px]">{horaCortaArg(mensaje.created_at)}</span>
+            {esMio &&
+              (mensaje.read_at ? (
+                <CheckCheck className="w-3.5 h-3.5 text-[#F97316]" />
+              ) : (
+                <Check className="w-3.5 h-3.5" />
+              ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 /** Adjunto: imagen en miniatura o chip descargable (PDF). */
@@ -230,7 +479,7 @@ function TarjetaComunicado({ mensaje, esMio }: { mensaje: Mensaje; esMio: boolea
             </div>
           )}
           <div className="flex items-center justify-end gap-1 text-slate-400">
-            <span className="text-[10px]">{fechaCompleta(mensaje.created_at)}</span>
+            <span className="text-[10px]">{fechaCompletaSinAnioArg(mensaje.created_at)}</span>
             {esMio &&
               (mensaje.read_at ? (
                 <CheckCheck className="w-3.5 h-3.5 text-[#F97316]" />
@@ -337,23 +586,28 @@ export function VentanaChat({
   useEffect(() => {
     const termino = terminoBusqueda.trim();
     if (termino.length < 2) {
-      setResultados(null);
-      setBuscando(false);
       return;
     }
-    setBuscando(true);
+    let activo = true;
     const timer = setTimeout(async () => {
+      if (activo) setBuscando(true);
       try {
         const encontrados = await buscarMensajes(conversacionId, termino);
-        setResultados(encontrados as Mensaje[]);
+        if (activo) setResultados(encontrados as Mensaje[]);
       } catch {
-        setResultados([]);
+        if (activo) setResultados([]);
       } finally {
-        setBuscando(false);
+        if (activo) setBuscando(false);
       }
     }, 350);
-    return () => clearTimeout(timer);
+    return () => {
+      activo = false;
+      clearTimeout(timer);
+    };
   }, [terminoBusqueda, conversacionId]);
+
+  const resultadosActivos = terminoBusqueda.trim().length < 2 ? null : resultados;
+  const buscandoActivo = terminoBusqueda.trim().length >= 2 && buscando;
 
   function saltarAMensaje(id: string) {
     const existe = mensajes.some((m) => m.id === id);
@@ -403,13 +657,26 @@ export function VentanaChat({
     setEnviando(false);
   }
 
+  const esCliente = useSyncExternalStore(
+    suscribirNop,
+    () => true,
+    () => false
+  );
+
+  const { hoyClave, ayerClave } = useMemo(() => {
+    if (!esCliente) return { hoyClave: null, ayerClave: null };
+    const ahora = new Date();
+    const ayer = new Date(ahora.getTime() - 86_400_000);
+    return {
+      hoyClave: partesFechaArg(ahora)?.claveDia ?? null,
+      ayerClave: partesFechaArg(ayer)?.claveDia ?? null,
+    };
+  }, [esCliente]);
+
   const hayComunicados = useMemo(
     () => mensajes.some((m) => esComunicado(m.metadata)),
     [mensajes]
   );
-
-  // Agrupar mensajes por día para los separadores
-  let ultimaEtiqueta = "";
 
   return (
     <div className="flex flex-col h-full bg-[#F4F6FA]">
@@ -459,18 +726,18 @@ export function VentanaChat({
               placeholder="Buscar en esta conversación…"
               className="w-full rounded-xl border border-slate-300 pl-9 pr-9 py-2 text-sm text-[#1A2A44] focus:outline-none focus:ring-2 focus:ring-[#F97316]/60 focus:border-[#F97316]"
             />
-            {buscando && (
+            {buscandoActivo && (
               <Loader2 className="w-4 h-4 text-slate-400 animate-spin absolute right-3 top-1/2 -translate-y-1/2" />
             )}
           </div>
-          {resultados && (
+          {resultadosActivos && (
             <div className="mt-2 max-h-52 overflow-y-auto flex flex-col divide-y divide-slate-100">
-              {resultados.length === 0 && (
+              {resultadosActivos.length === 0 && (
                 <p className="text-xs text-slate-400 py-3 text-center">
                   No se encontraron mensajes con “{terminoBusqueda.trim()}”.
                 </p>
               )}
-              {resultados.map((m) => (
+              {resultadosActivos.map((m) => (
                 <button
                   key={m.id}
                   type="button"
@@ -482,7 +749,7 @@ export function VentanaChat({
                     <p className="text-xs text-[#1A2A44] truncate">
                       {m.body ? textoPlanoDeHtml(m.body, 90) : `📎 ${m.attachment_name ?? "Adjunto"}`}
                     </p>
-                    <p className="text-[10px] text-slate-400">{fechaCompleta(m.created_at)}</p>
+                    <p className="text-[10px] text-slate-400">{fechaCompletaSinAnioArg(m.created_at)}</p>
                   </div>
                 </button>
               ))}
@@ -519,13 +786,17 @@ export function VentanaChat({
           </p>
         )}
 
-        {mensajes.map((mensaje) => {
+        {mensajes.map((mensaje, idx) => {
           const esMio = mensaje.sender_id === usuarioActualId;
-          const etiqueta = etiquetaFecha(mensaje.created_at);
-          const mostrarSeparador = etiqueta !== ultimaEtiqueta;
-          ultimaEtiqueta = etiqueta;
+          const etiqueta = etiquetaDiaChatArg(mensaje.created_at, hoyClave, ayerClave);
+          const etiquetaAnterior =
+            idx > 0
+              ? etiquetaDiaChatArg(mensajes[idx - 1].created_at, hoyClave, ayerClave)
+              : null;
+          const mostrarSeparador = etiqueta !== etiquetaAnterior;
           const meta = leerMetadata(mensaje.metadata);
           const comunicado = meta.tipo === "comunicado";
+          const linkFirma = comunicado ? null : extraerLinkFirma(mensaje.metadata, mensaje.body);
 
           return (
             <div key={mensaje.id} className="contents">
@@ -546,6 +817,13 @@ export function VentanaChat({
               >
                 {comunicado ? (
                   <TarjetaComunicado mensaje={mensaje} esMio={esMio} />
+                ) : linkFirma?.esTarjetaOficial ? (
+                  <TarjetaLinkFirma
+                    mensaje={mensaje}
+                    datos={linkFirma}
+                    esMio={esMio}
+                    esHtml={meta.html === true}
+                  />
                 ) : (
                   <div
                     className={`max-w-[78%] sm:max-w-[65%] rounded-2xl px-3.5 py-2 shadow-sm flex flex-col gap-1.5 ${esMio
@@ -567,16 +845,21 @@ export function VentanaChat({
                           className={`prose-fvf text-sm leading-snug ${esMio ? "prose-fvf-inverso" : ""}`}
                           dangerouslySetInnerHTML={{ __html: mensaje.body }}
                         />
+                      ) : linkFirma ? (
+                        <TextoConLinksFirma texto={mensaje.body} esMio={esMio} />
                       ) : (
                         <p className="text-sm whitespace-pre-wrap break-words leading-snug">
                           {mensaje.body}
                         </p>
                       ))}
+                    {linkFirma && (
+                      <AccionesLinkFirmaChat rutaRelativa={linkFirma.rutaRelativa} esMio={esMio} />
+                    )}
                     <div
                       className={`flex items-center gap-1 self-end -mb-0.5 ${esMio ? "text-slate-300" : "text-slate-400"
                         }`}
                     >
-                      <span className="text-[10px]">{horaCorta(mensaje.created_at)}</span>
+                      <span className="text-[10px]">{horaCortaArg(mensaje.created_at)}</span>
                       {esMio &&
                         (mensaje.read_at ? (
                           <CheckCheck className="w-3.5 h-3.5 text-[#F97316]" />

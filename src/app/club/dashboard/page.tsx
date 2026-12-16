@@ -19,9 +19,9 @@ import { RachaForma } from "@/components/dashboards/RachaForma";
 import { QuickActions } from "@/components/dashboards/QuickActions";
 import { RealtimeRefresher } from "@/components/realtime/RealtimeRefresher";
 import {
-  Users, Phone, KeyRound, UserRound, ShieldCheck, AlertCircle,
+  Phone, KeyRound, UserRound, ShieldCheck, AlertCircle,
   CheckCircle, XCircle, Mail, Wallet, ClipboardList, Trophy,
-  FileWarning, UserPlus, CalendarClock,
+  UserPlus, CalendarClock,
 } from "lucide-react";
 
 /**
@@ -348,22 +348,6 @@ export default async function ClubDashboard() {
           (i.teams as unknown as { name: string } | null)?.name ?? "—",
         ])
       );
-      const partidosTorneo: PartidoParaTabla[] = (partidosClub ?? [])
-        .filter(
-          (p) =>
-            p.competition_id === torneo.id &&
-            p.result_confirmed &&
-            (p.stage ?? "fase_regular") === "fase_regular" &&
-            p.home_score !== null &&
-            p.away_score !== null
-        )
-        .map((p) => ({
-          homeTeamId: p.home_team_id,
-          awayTeamId: p.away_team_id,
-          homeScore: p.home_score as number,
-          awayScore: p.away_score as number,
-        }));
-
       // La tabla necesita TODOS los partidos del torneo, no solo los del club
       const { data: confirmadosTorneo } = await supabase
         .from("matches")

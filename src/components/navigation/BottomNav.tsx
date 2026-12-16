@@ -120,7 +120,16 @@ export function BottomNav({ rol }: { rol: RolNav }) {
   }, []);
 
   useEffect(() => {
-    refrescarBadges();
+    let activo = true;
+    void obtenerBadgesNav()
+      .then((res) => {
+        if (activo && res && typeof res === "object") {
+          setBadges(res);
+        }
+      })
+      .catch(() => {
+        // Ignorar fallos de red o sesión de forma silenciosa
+      });
 
     const supabase = createLfsClient();
     let canal = supabase.channel(`bottom-nav-${rol}`);
@@ -133,14 +142,17 @@ export function BottomNav({ rol }: { rol: RolNav }) {
     }
     canal.subscribe();
     return () => {
+      activo = false;
       supabase.removeChannel(canal);
     };
   }, [rol, refrescarBadges]);
 
   // Cerrar la hoja "Más" al navegar
-  useEffect(() => {
+  const [prevPathname, setPrevPathname] = useState(pathname);
+  if (prevPathname !== pathname) {
+    setPrevPathname(pathname);
     setMasAbierto(false);
-  }, [pathname]);
+  }
 
   const esActivo = (href: string) => pathname === href || pathname.startsWith(href + "/");
   const badgeDe = (href: string) => badges[href] ?? 0;

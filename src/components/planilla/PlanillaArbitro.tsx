@@ -111,7 +111,7 @@ export function PlanillaArbitro({ planilla }: { planilla: PlanillaCompleta }) {
     setMinutoEvento("");
   }
 
-  function SeccionEquipo({ teamId, nombre }: { teamId: string; nombre: string }) {
+  const renderSeccionEquipo = (teamId: string, nombre: string) => {
     const mios = planilla.convocados.filter((c) => c.teamId === teamId);
     return (
       <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
@@ -257,8 +257,8 @@ export function PlanillaArbitro({ planilla }: { planilla: PlanillaCompleta }) {
       )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <SeccionEquipo teamId={planilla.homeTeamId} nombre={planilla.local} />
-        <SeccionEquipo teamId={planilla.awayTeamId} nombre={planilla.visitante} />
+        {renderSeccionEquipo(planilla.homeTeamId, planilla.local)}
+        {renderSeccionEquipo(planilla.awayTeamId, planilla.visitante)}
       </div>
 
       {/* Carga de eventos */}

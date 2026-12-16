@@ -3,7 +3,6 @@ import {
   IdentityConfigSchema,
   AnnouncementConfigSchema,
   DisciplineConfigSchema,
-  TransfersConfigSchema,
   CategoryConfigSchema,
   SponsorSchema,
   VenueConfigSchema,

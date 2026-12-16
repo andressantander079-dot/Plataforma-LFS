@@ -3,7 +3,7 @@
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { X, ArrowRightLeft, AlertTriangle, CheckCircle2, Loader2 } from "lucide-react";
-import type { ConvocadoVivo, PlanillaEnVivo } from "@/lib/actions/planilla-en-vivo.actions";
+import type { PlanillaEnVivo } from "@/lib/actions/planilla-en-vivo.actions";
 import {
   deshacerUltimoEvento,
   pedirTiempoMuerto,

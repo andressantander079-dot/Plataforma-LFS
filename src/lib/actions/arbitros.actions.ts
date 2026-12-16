@@ -142,13 +142,21 @@ export interface PartidoDesignacionUI {
   id: string;
   torneoNombre: string;
   categoriaNombre: string | null;
+  rama: "femenino" | "masculino" | "mixto";
   matchday: number | null;
   scheduled_at: string | null;
   venueNombre: string | null;
   homeNombre: string;
   awayNombre: string;
+  status: string;
+  liveStatus: string | null;
+  homeScore: number | null;
+  awayScore: number | null;
   referee_id: string | null;
   arbitroNombre: string | null;
+  segundoArbitroNombre: string | null;
+  planilleroNombre: string | null;
+  homologadoPorAdmin: boolean;
   designacion_modo: ModoDesignacion | null;
   designacion_estado: EstadoDesignacion | null;
   designacion_rechazo_motivo: string | null;
@@ -166,6 +174,7 @@ export interface ArbitroOpcionUI {
 
 export interface PanelDesignaciones {
   partidos: PartidoDesignacionUI[];
+  partidosFinalizados: PartidoDesignacionUI[];
   arbitros: ArbitroOpcionUI[];
 }
 
@@ -212,12 +221,13 @@ export interface LiquidacionUI {
 // ADMIN — DESIGNACIONES (pantalla mejorada, manual, con confirmación opcional)
 // ============================================================================
 
-/** Datos para la pantalla de designaciones: partidos programados + árbitros. */
+/** Datos para la pantalla de designaciones: partidos pendientes, finalizados y árbitros. */
 export async function obtenerPanelDesignaciones(): Promise<PanelDesignaciones> {
   const { supabase } = await requerirAdmin();
 
   const [
-    { data: partidos },
+    { data: partidosPendientes },
+    { data: partidosFinalizadosRaw },
     { data: arbitros },
     { data: perfilesRef },
     { data: niveles },
@@ -227,11 +237,19 @@ export async function obtenerPanelDesignaciones(): Promise<PanelDesignaciones> {
     supabase
       .from("matches")
       .select(
-        "id, competition_id, matchday, scheduled_at, venue_id, home_team_id, away_team_id, referee_id, designacion_modo, designacion_estado, designacion_rechazo_motivo, competitions(name, categories(name)), venues(name)"
+        "id, competition_id, matchday, scheduled_at, venue_id, home_team_id, away_team_id, status, live_status, home_score, away_score, sheet_data, referee_id, designacion_modo, designacion_estado, designacion_rechazo_motivo, competitions(name, rama, categories(name)), venues(name)"
       )
-      .eq("status", "programado")
+      .in("status", ["programado", "en_curso", "suspendido"])
       .order("scheduled_at", { ascending: true, nullsFirst: false })
       .limit(300),
+    supabase
+      .from("matches")
+      .select(
+        "id, competition_id, matchday, scheduled_at, venue_id, home_team_id, away_team_id, status, live_status, home_score, away_score, sheet_data, referee_id, designacion_modo, designacion_estado, designacion_rechazo_motivo, competitions(name, rama, categories(name)), venues(name)"
+      )
+      .in("status", ["jugado", "wo", "finalizado"])
+      .order("scheduled_at", { ascending: false, nullsFirst: false })
+      .limit(150),
     supabase
       .from("profiles")
       .select("id, full_name, role")
@@ -251,41 +269,107 @@ export async function obtenerPanelDesignaciones(): Promise<PanelDesignaciones> {
       .not("scheduled_at", "is", null),
   ]);
 
-  // Nombres de equipos (mapa aparte, como en designaciones del árbitro)
+  const todosPartidos = [...(partidosPendientes ?? []), ...(partidosFinalizadosRaw ?? [])];
   const teamIds = new Set<string>();
-  for (const p of partidos ?? []) {
+  const matchIds: string[] = [];
+  for (const p of todosPartidos) {
     teamIds.add(p.home_team_id);
     teamIds.add(p.away_team_id);
+    matchIds.push(p.id);
   }
-  const { data: equipos } = await supabase
-    .from("teams")
-    .select("id, name")
-    .in("id", Array.from(teamIds.size > 0 ? teamIds : ["sin-equipos"]));
+
+  const [{ data: equipos }, { data: oficialesRows }] = await Promise.all([
+    supabase
+      .from("teams")
+      .select("id, name")
+      .in("id", Array.from(teamIds.size > 0 ? teamIds : ["sin-equipos"])),
+    matchIds.length > 0
+      ? supabase
+          .from("match_officials")
+          .select("match_id, rol, designacion_estado, profiles(full_name)")
+          .in("match_id", matchIds)
+          .eq("designacion_estado", "aceptada")
+      : Promise.resolve({ data: [] }),
+  ]);
+
   const nombreEquipo = new Map((equipos ?? []).map((e) => [e.id, e.name]));
-
   const nombreArbitro = new Map((arbitros ?? []).map((a) => [a.id, a.full_name ?? "Árbitro"]));
+  const oficialesPorPartido = new Map<
+    string,
+    { segundo: string | null; planillero: string | null }
+  >();
+  for (const o of oficialesRows ?? []) {
+    const actual = oficialesPorPartido.get(o.match_id) ?? { segundo: null, planillero: null };
+    const nom = (o.profiles as unknown as { full_name?: string } | null)?.full_name ?? null;
+    if (o.rol === "segundo_arbitro" && nom) actual.segundo = nom;
+    if (o.rol === "planillero" && nom) actual.planillero = nom;
+    oficialesPorPartido.set(o.match_id, actual);
+  }
 
-  const partidosUI: PartidoDesignacionUI[] = (partidos ?? []).map((p) => {
+  const mapearPartido = (p: (typeof todosPartidos)[number]): PartidoDesignacionUI => {
     const comp = p.competitions as unknown as {
       name: string;
+      rama?: string;
       categories: { name: string } | null;
     } | null;
+    const sd =
+      p.sheet_data && typeof p.sheet_data === "object" && !Array.isArray(p.sheet_data)
+        ? (p.sheet_data as Record<string, unknown>)
+        : {};
+    const staffArb =
+      sd.staffArbitral && typeof sd.staffArbitral === "object" && !Array.isArray(sd.staffArbitral)
+        ? (sd.staffArbitral as Record<string, unknown>)
+        : {};
+    const closedBy =
+      sd.closed_by && typeof sd.closed_by === "object" && !Array.isArray(sd.closed_by)
+        ? (sd.closed_by as Record<string, unknown>)
+        : null;
+    const ofs = oficialesPorPartido.get(p.id);
+    const ramaRaw = comp?.rama;
+    const rama: "femenino" | "masculino" | "mixto" =
+      ramaRaw === "femenino" || ramaRaw === "masculino" ? ramaRaw : "mixto";
+
     return {
       id: p.id,
       torneoNombre: comp?.name ?? "Torneo",
       categoriaNombre: comp?.categories?.name ?? null,
+      rama,
       matchday: p.matchday,
       scheduled_at: p.scheduled_at,
       venueNombre: (p.venues as unknown as { name: string } | null)?.name ?? null,
       homeNombre: nombreEquipo.get(p.home_team_id) ?? "—",
       awayNombre: nombreEquipo.get(p.away_team_id) ?? "—",
+      status: p.status,
+      liveStatus: p.live_status ?? null,
+      homeScore: p.home_score ?? null,
+      awayScore: p.away_score ?? null,
       referee_id: p.referee_id,
-      arbitroNombre: p.referee_id ? nombreArbitro.get(p.referee_id) ?? "—" : null,
+      arbitroNombre:
+        (p.referee_id ? nombreArbitro.get(p.referee_id) ?? null : null) ??
+        (typeof staffArb.arbitroPrincipalNombre === "string" && staffArb.arbitroPrincipalNombre.trim()
+          ? staffArb.arbitroPrincipalNombre.trim()
+          : null),
+      segundoArbitroNombre:
+        ofs?.segundo ??
+        (typeof staffArb.segundoArbitroNombre === "string" && staffArb.segundoArbitroNombre.trim()
+          ? staffArb.segundoArbitroNombre.trim()
+          : null),
+      planilleroNombre:
+        ofs?.planillero ??
+        (typeof staffArb.planilleroNombre === "string" && staffArb.planilleroNombre.trim()
+          ? staffArb.planilleroNombre.trim()
+          : null),
+      homologadoPorAdmin: Boolean(closedBy?.method === "admin_override"),
       designacion_modo: (p.designacion_modo as ModoDesignacion | null) ?? null,
       designacion_estado: (p.designacion_estado as EstadoDesignacion | null) ?? null,
       designacion_rechazo_motivo: p.designacion_rechazo_motivo,
     };
-  });
+  };
+
+  const partidosUI: PartidoDesignacionUI[] = (partidosPendientes ?? []).map(mapearPartido);
+  const partidosFinalizadosUI: PartidoDesignacionUI[] = (partidosFinalizadosRaw ?? []).map(
+    mapearPartido
+  );
 
   const nivelPorId = new Map((niveles ?? []).map((n) => [n.id, n]));
   const perfilPorId = new Map((perfilesRef ?? []).map((r) => [r.user_id, r]));
@@ -308,7 +392,11 @@ export async function obtenerPanelDesignaciones(): Promise<PanelDesignaciones> {
     };
   });
 
-  return { partidos: partidosUI, arbitros: arbitrosUI };
+  return {
+    partidos: partidosUI,
+    partidosFinalizados: partidosFinalizadosUI,
+    arbitros: arbitrosUI,
+  };
 }
 
 /**

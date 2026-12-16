@@ -14,7 +14,9 @@ import {
   Upload,
   ExternalLink,
   Shirt,
+  DollarSign,
 } from "lucide-react";
+import Link from "next/link";
 import { subirFotoJugador, guardarNacimientoJugador } from "@/lib/actions/pases.actions";
 import { guardarNumeroCamisetaJugador } from "@/lib/actions/equipos.actions";
 import {
@@ -23,6 +25,7 @@ import {
   type TipoDocumento,
 } from "@/lib/actions/documentos.actions";
 import { DOCUMENTOS_INSCRIPCION, estadoJugadorInfo } from "@/lib/core/rules/jugadoresRules";
+import { formatoPesos } from "@/lib/core/tesoreria/money";
 import type { JugadorFila } from "./PlantelClubInteractivo";
 
 /**
@@ -251,6 +254,52 @@ export function FichaJugadorClub({
           Número predeterminado en las planillas de juego y convocatorias del club. Los profesores pueden ajustarlo al convocar a cada partido y los árbitros durante el encuentro.
         </p>
       </div>
+
+      {/* Estado económico de inscripción (solo futuras inscripciones con arancel) */}
+      {jugador.inscripcionArancel !== null &&
+        jugador.inscripcionArancel !== undefined &&
+        jugador.inscripcionArancel > 0 && (
+          <div className="bg-orange-50/60 border border-orange-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3 sm:col-span-2">
+            <div className="flex flex-wrap items-center gap-3 text-xs">
+              <span className="font-black text-[#1A2A44] flex items-center gap-1.5">
+                <DollarSign className="w-4 h-4 text-[#F97316]" />
+                Arancel de inscripción:{" "}
+                <span className="font-mono">{formatoPesos(jugador.inscripcionArancel)}</span>
+              </span>
+              {jugador.inscripcionChargeId ? (
+                <>
+                  <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-900 font-bold text-[11px]">
+                    Abonado: {formatoPesos(jugador.inscripcionPagadoTesoreria ?? 0)}
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded-md font-bold text-[11px] ${
+                      (jugador.inscripcionSaldoTesoreria ?? 0) > 0
+                        ? "bg-amber-100 text-amber-900"
+                        : "bg-emerald-100 text-emerald-800"
+                    }`}
+                  >
+                    {(jugador.inscripcionSaldoTesoreria ?? 0) > 0
+                      ? `Saldo pendiente: ${formatoPesos(jugador.inscripcionSaldoTesoreria ?? 0)}`
+                      : "Saldado ($ 0)"}
+                  </span>
+                </>
+              ) : (
+                <span className="px-2 py-0.5 rounded-md bg-white border border-orange-200 text-orange-900 font-semibold text-[11px]">
+                  Informado al inscribir: {formatoPesos(jugador.inscripcionMontoInformado ?? 0)} (en revisión en Trámites)
+                </span>
+              )}
+            </div>
+
+            {jugador.inscripcionChargeId && (jugador.inscripcionSaldoTesoreria ?? 0) > 0 && (
+              <Link
+                href="/club/finanzas"
+                className="px-3 py-1.5 rounded-xl bg-[#F97316] hover:bg-[#ea6a0a] text-white text-[11px] font-bold transition shadow-sm"
+              >
+                Abonar saldo en Finanzas →
+              </Link>
+            )}
+          </div>
+        )}
 
       {/* Checklist de documentación de inscripción */}
       <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col gap-3 sm:col-span-2">

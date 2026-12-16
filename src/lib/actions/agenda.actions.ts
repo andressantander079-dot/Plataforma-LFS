@@ -7,7 +7,6 @@ import {
   esTipoEventoValido,
   esAudienciaValida,
   TIPOS_EVENTO,
-  AUDIENCIAS_AVISO,
   type ItemAgenda,
   type TipoEvento,
   type AudienciaAviso,

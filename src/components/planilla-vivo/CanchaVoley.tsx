@@ -1,7 +1,7 @@
 "use client";
 
 import { motion } from "motion/react";
-import { Shield, Sparkles } from "lucide-react";
+import { Shield, Users } from "lucide-react";
 import { TooltipFvf } from "@/components/ui/TooltipFvf";
 import type {
   HistorialCambioVoley,
@@ -331,7 +331,7 @@ export function CanchaVoley({
                   borderColor: obtenerSecundario(leftTeam),
                 }}
               >
-                <Sparkles className="w-4 h-4" />
+                <Users className="w-4 h-4" />
                 Cargar R5 {leftTeam === "home" ? "Local" : "Visita"}
               </button>
             </TooltipFvf>

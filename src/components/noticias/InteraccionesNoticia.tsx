@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { Heart } from "lucide-react";
 import { toggleLikePublico, registrarVistaPublica } from "@/lib/actions/noticias.actions";
 
@@ -32,16 +32,19 @@ export function RegistradorVista({ newsId }: { newsId: string }) {
   return null;
 }
 
+const suscribirStorageVacio = () => () => {};
+
 /** Botón "me gusta": 1 por dispositivo, con toggle y contador optimista. */
 export function BotonLike({ newsId, likesIniciales }: { newsId: string; likesIniciales: number }) {
-  const [liked, setLiked] = useState(false);
+  const likedStorage = useSyncExternalStore(
+    suscribirStorageVacio,
+    () => localStorage.getItem(`lfs-like-${newsId}`) === "1",
+    () => false
+  );
+  const [likedOverride, setLikedOverride] = useState<boolean | null>(null);
+  const liked = likedOverride ?? likedStorage;
   const [likes, setLikes] = useState(likesIniciales);
   const [ocupado, setOcupado] = useState(false);
-
-  // Estado inicial: ¿este dispositivo ya le dio like? (marca local)
-  useEffect(() => {
-    setLiked(localStorage.getItem(`lfs-like-${newsId}`) === "1");
-  }, [newsId]);
 
   async function alternar() {
     if (ocupado) return;
@@ -49,18 +52,18 @@ export function BotonLike({ newsId, likesIniciales }: { newsId: string; likesIni
 
     // Optimista
     const nuevoLiked = !liked;
-    setLiked(nuevoLiked);
+    setLikedOverride(nuevoLiked);
     setLikes((l) => l + (nuevoLiked ? 1 : -1));
 
     const r = await toggleLikePublico(newsId, obtenerDispositivoId());
     setOcupado(false);
     if (!r.ok) {
       // Revertir
-      setLiked(!nuevoLiked);
+      setLikedOverride(!nuevoLiked);
       setLikes((l) => l + (nuevoLiked ? -1 : 1));
       return;
     }
-    setLiked(Boolean(r.liked));
+    setLikedOverride(Boolean(r.liked));
     setLikes(Number(r.likes ?? likes));
     localStorage.setItem(`lfs-like-${newsId}`, r.liked ? "1" : "0");
   }

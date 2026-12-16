@@ -11,6 +11,7 @@ import {
   calcularCargoPrevisto,
   armarChecklist,
   timelineDePase,
+  leerEnvioDatosPase,
   type ReglasMercadoInput,
 } from "../lib/core/rules/tramitesRules";
 
@@ -186,6 +187,26 @@ describe("timelineDePase", () => {
     });
     expect(tl.map((e) => e.clave)).toEqual(["solicitud", "revision", "firma", "completado"]);
   });
+  it("incluye envío formal de datos del club en orden cronológico", () => {
+    const tl = timelineDePase({
+      created_at: "2026-01-01T10:00:00Z",
+      approved_at: "2026-01-02T10:00:00Z",
+      metadata: { datos_enviados_at: "2026-01-01T15:00:00Z" },
+    });
+    expect(tl.map((e) => e.clave)).toEqual(["solicitud", "datos_enviados", "revision"]);
+  });
+  it("incluye dictamen del club de origen en orden cronológico", () => {
+    const tl = timelineDePase({
+      created_at: "2026-01-01T10:00:00Z",
+      approved_at: "2026-01-02T10:00:00Z",
+      metadata: {
+        notificado_at: "2026-01-02T12:00:00Z",
+        dictamen_at: "2026-01-03T10:00:00Z",
+        firmado_at: "2026-01-04T10:00:00Z",
+      },
+    });
+    expect(tl.map((e) => e.clave)).toEqual(["solicitud", "revision", "notificacion", "dictamen", "firma"]);
+  });
   it("incluye rechazo cuando corresponde", () => {
     const tl = timelineDePase({
       created_at: "2026-01-01T10:00:00Z",
@@ -193,5 +214,32 @@ describe("timelineDePase", () => {
       metadata: { rechazado_at: "2026-01-02T10:00:00Z" },
     });
     expect(tl.map((e) => e.clave)).toEqual(["solicitud", "rechazado"]);
+  });
+});
+
+describe("leerEnvioDatosPase", () => {
+  it("devuelve null cuando no hubo envío formal", () => {
+    expect(leerEnvioDatosPase({})).toBeNull();
+    expect(leerEnvioDatosPase(null)).toBeNull();
+  });
+  it("extrae datos completos del envío del club", () => {
+    const info = leerEnvioDatosPase({
+      datos_enviados_at: "2026-12-15T15:00:00.000Z",
+      datos_enviados_por: {
+        club_id: "club-1",
+        club_nombre: "Los Ñires",
+        rol: "origen",
+        cantidad_documentos: 2,
+        nota: "Documentación completa",
+      },
+    });
+    expect(info).toEqual({
+      at: "2026-12-15T15:00:00.000Z",
+      clubId: "club-1",
+      clubNombre: "Los Ñires",
+      rol: "origen",
+      cantidadDocumentos: 2,
+      nota: "Documentación completa",
+    });
   });
 });

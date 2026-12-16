@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { createLfsServerClient } from "@/lib/infrastructure/supabase/server";
 import { anularMultaDeEvento, crearMultaAutomatica } from "@/lib/actions/tesoreria.actions";
+import { puedeJugarEnPlanilla, estadoJugadorInfo } from "@/lib/core/rules/jugadoresRules";
 
 /**
  * PLANILLA DIGITAL LFS — Paso 7A
@@ -25,6 +26,14 @@ export interface Convocable {
   categoria: string; // categoría en la que está registrado dentro del club
   suspendido: string | null; // motivo legible si tiene suspensión activa
   numeroCamiseta?: number | null;
+}
+
+export interface NoHabilitadoConvocatoria {
+  playerId: string;
+  nombre: string;
+  dni: string;
+  statusLabel: string;
+  motivo: string;
 }
 
 export interface Convocado {
@@ -360,12 +369,17 @@ export async function obtenerPlanilla(matchId: string): Promise<PlanillaCompleta
 
 /**
  * Jugadores convocables para un equipo: registrados en el mismo club en
- * categorías de jerarquía menor o igual (regla LFS), activos.
+ * categorías de jerarquía menor o igual (regla FVF), habilitados por la Federación ('activo' o 'en_deuda').
+ * También devuelve `noHabilitados` (pendiente / denegado / inactivo) para informar al club el motivo.
  */
 export async function obtenerConvocables(
   matchId: string,
   teamId: string
-): Promise<{ convocables?: Convocable[]; error?: string }> {
+): Promise<{
+  convocables?: Convocable[];
+  noHabilitados?: NoHabilitadoConvocatoria[];
+  error?: string;
+}> {
   const { supabase, user, role, clubId } = await obtenerContexto();
 
   const { data: team } = await supabase
@@ -401,13 +415,14 @@ export async function obtenerConvocables(
       "player_id, players!inner(id, first_name, last_name, dni, status, numero_camiseta), categories!inner(name, level_hierarchy)"
     )
     .eq("club_id", team.club_id)
-    .in("players.status", ["activo", "en_deuda"])
     .lte("categories.level_hierarchy", catEquipo.level_hierarchy);
 
   if (error) return { error: "No se pudo cargar el plantel." };
 
-  // Un jugador puede figurar en varias categorías: nos quedamos con la más alta permitida
+  // Separar habilitados ('activo' o 'en_deuda') de los no habilitados por FVF.
+  // Un jugador puede figurar en varias categorías: nos quedamos con la más alta permitida.
   const porJugador = new Map<string, Convocable & { nivel: number }>();
+  const noHabilitadosMap = new Map<string, NoHabilitadoConvocatoria>();
   (registros ?? []).forEach((r) => {
     const p = r.players as unknown as {
       id: string;
@@ -418,6 +433,24 @@ export async function obtenerConvocables(
       numero_camiseta?: number | null;
     };
     const c = r.categories as unknown as { name: string; level_hierarchy: number };
+
+    if (!puedeJugarEnPlanilla(p.status)) {
+      if (!noHabilitadosMap.has(p.id)) {
+        const info = estadoJugadorInfo(p.status);
+        noHabilitadosMap.set(p.id, {
+          playerId: p.id,
+          nombre: `${p.last_name}, ${p.first_name}`,
+          dni: p.dni,
+          statusLabel: info.label,
+          motivo:
+            p.status === "pendiente"
+              ? "Inscripción en revisión por FVF (Trámites)"
+              : info.descripcion,
+        });
+      }
+      return;
+    }
+
     const actual = porJugador.get(p.id);
     if (!actual || c.level_hierarchy > actual.nivel) {
       porJugador.set(p.id, {
@@ -452,8 +485,11 @@ export async function obtenerConvocables(
   const convocables = [...porJugador.values()]
     .map(({ nivel: _nivel, ...resto }) => resto)
     .sort((a, b) => a.nombre.localeCompare(b.nombre));
+  const noHabilitados = [...noHabilitadosMap.values()].sort((a, b) =>
+    a.nombre.localeCompare(b.nombre)
+  );
 
-  return { convocables };
+  return { convocables, noHabilitados };
 }
 
 /** Estado de planilla de varios partidos (para los botones del club). */
@@ -771,14 +807,24 @@ export async function confirmarMiConvocatoria(
     return { error: "La planilla ya está confirmada." };
   }
 
-  // al menos un jugador convocado de este equipo
-  const { count } = await supabase
+  // Verificar que todos los convocados actuales sigan habilitados ('activo' o 'en_deuda')
+  const { data: convRows } = await supabase
     .from("match_sheet_players")
-    .select("id", { count: "exact", head: true })
+    .select("player_id, players!inner(first_name, last_name, status)")
     .eq("sheet_id", sheet.id)
     .eq("team_id", teamId);
-  if (!count || count === 0) {
+  if (!convRows || convRows.length === 0) {
     return { error: "Convocá al menos un jugador antes de confirmar." };
+  }
+  const inhabilitado = convRows.find((r) => {
+    const pl = r.players as unknown as { first_name: string; last_name: string; status: string };
+    return !puedeJugarEnPlanilla(pl.status);
+  });
+  if (inhabilitado) {
+    const pl = inhabilitado.players as unknown as { first_name: string; last_name: string };
+    return {
+      error: `Quitá de la lista a ${pl.last_name}, ${pl.first_name}: todavía no fue habilitado por la Federación.`,
+    };
   }
 
   const { local } = await datosLado(supabase, matchId, teamId);

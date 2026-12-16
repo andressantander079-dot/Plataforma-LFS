@@ -126,7 +126,7 @@ export function ultimaActividadPase(pase: {
   const candidatos: string[] = [pase.created_at];
   if (pase.approved_at) candidatos.push(pase.approved_at);
   const m = pase.metadata ?? {};
-  for (const clave of ["notificado_at", "firmado_at", "recordatorio_at"] as const) {
+  for (const clave of ["datos_enviados_at", "notificado_at", "firmado_at", "recordatorio_at"] as const) {
     const v = m[clave];
     if (typeof v === "string") candidatos.push(v);
   }
@@ -288,6 +288,7 @@ export interface ItemChecklist {
 
 export function armarChecklist(params: {
   tieneDocumentos: boolean;
+  datosEnviadosPorClub?: string | null;
   ventanaAbierta: boolean;
   tieneDeudaBloqueante: boolean;
   deudaSaldada: boolean;
@@ -301,7 +302,11 @@ export function armarChecklist(params: {
       id: "documentos",
       label: "Documentos del pase",
       ok: params.tieneDocumentos,
-      detalle: params.tieneDocumentos ? "Hay documentación adjunta" : "Sin documentos adjuntos todavía",
+      detalle: params.datosEnviadosPorClub
+        ? `Documentación cargada y enviada por ${params.datosEnviadosPorClub}`
+        : params.tieneDocumentos
+          ? "Hay documentación adjunta (pendiente de envío formal del club)"
+          : "Sin documentos adjuntos todavía",
     },
     {
       id: "ventana",
@@ -359,6 +364,7 @@ export function timelineDePase(pase: {
 
   const eventos: EventoTimelinePase[] = [
     { clave: "solicitud", label: "Solicitud iniciada", at: pase.created_at },
+    { clave: "datos_enviados", label: "Datos y documentos enviados por el club", at: pick("datos_enviados_at") },
     { clave: "revision", label: "Revisión de la liga aprobada", at: pick("revisado_at") ?? pase.approved_at },
     { clave: "notificacion", label: "Club de origen notificado", at: pick("notificado_at") },
     { clave: "dictamen", label: "Dictamen del club de origen", at: pick("dictamen_at") },
@@ -371,4 +377,39 @@ export function timelineDePase(pase: {
   return eventos
     .filter((e) => e.at !== null)
     .sort((a, b) => new Date(a.at as string).getTime() - new Date(b.at as string).getTime());
+}
+
+export interface EnvioDatosPaseInfo {
+  at: string;
+  clubId: string | null;
+  clubNombre: string;
+  rol: "origen" | "destino" | "admin";
+  cantidadDocumentos: number;
+  nota: string | null;
+}
+
+/** Extrae el último envío formal de datos y documentos desde transfers.metadata. */
+export function leerEnvioDatosPase(
+  metadata: Record<string, unknown> | null | undefined
+): EnvioDatosPaseInfo | null {
+  if (!metadata || typeof metadata !== "object") return null;
+  const at = typeof metadata.datos_enviados_at === "string" ? metadata.datos_enviados_at : null;
+  if (!at) return null;
+
+  const por = (metadata.datos_enviados_por ?? null) as Record<string, unknown> | null;
+  const rolRaw = por?.rol;
+  const rol: EnvioDatosPaseInfo["rol"] =
+    rolRaw === "origen" || rolRaw === "destino" || rolRaw === "admin" ? rolRaw : "origen";
+
+  return {
+    at,
+    clubId: typeof por?.club_id === "string" ? por.club_id : null,
+    clubNombre: typeof por?.club_nombre === "string" && por.club_nombre.trim() ? por.club_nombre : "El club",
+    rol,
+    cantidadDocumentos:
+      typeof por?.cantidad_documentos === "number" && Number.isFinite(por.cantidad_documentos)
+        ? por.cantidad_documentos
+        : 0,
+    nota: typeof por?.nota === "string" && por.nota.trim() ? por.nota.trim() : null,
+  };
 }

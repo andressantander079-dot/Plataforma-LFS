@@ -238,7 +238,7 @@ export async function guardarSeccionConfiguracion(
 
     // 1. Validación Zod según sección
     let parsedValues: unknown;
-    let cacheTag = `league-${seccion}`;
+    const cacheTag = `league-${seccion}`;
 
     if (seccion === "identity") {
       parsedValues = IdentityConfigSchema.parse(payload);
@@ -330,18 +330,33 @@ export async function crearCategoria(payload: unknown): Promise<ActionResponse<C
     const { supabase, user } = await requireAdmin();
     const valid = CategoryConfigSchema.parse(payload);
 
-    const { data, error } = await supabase
+    const insertBase = {
+      name: valid.name,
+      level_hierarchy: valid.level_hierarchy,
+      gender: valid.gender,
+      anio_desde: valid.anio_desde,
+      anio_hasta: valid.anio_hasta,
+      is_active: valid.is_active ?? true,
+    };
+
+    let { data, error } = await supabase
       .from("categories")
-      .insert({
-        name: valid.name,
-        level_hierarchy: valid.level_hierarchy,
-        gender: valid.gender,
-        anio_desde: valid.anio_desde,
-        anio_hasta: valid.anio_hasta,
-        is_active: valid.is_active ?? true,
-      })
+      .insert({ ...insertBase, monto_inscripcion: valid.monto_inscripcion ?? 0 })
       .select()
       .single();
+
+    if (error && /monto_inscripcion/i.test(error.message ?? "")) {
+      if ((valid.monto_inscripcion ?? 0) > 0) {
+        return {
+          success: false,
+          error:
+            "Falta ejecutar el script supabase_inscripcion_jugadores_tesoreria.sql en Supabase para guardar el monto de inscripción.",
+        };
+      }
+      const retry = await supabase.from("categories").insert(insertBase).select().single();
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (error) return { success: false, error: `Error al crear categoría: ${error.message}` };
 
@@ -380,19 +395,34 @@ export async function actualizarCategoria(
       .eq("id", id)
       .single();
 
-    const { data, error } = await supabase
+    const updateBase = {
+      name: valid.name,
+      level_hierarchy: valid.level_hierarchy,
+      gender: valid.gender,
+      anio_desde: valid.anio_desde,
+      anio_hasta: valid.anio_hasta,
+      is_active: valid.is_active,
+    };
+
+    let { data, error } = await supabase
       .from("categories")
-      .update({
-        name: valid.name,
-        level_hierarchy: valid.level_hierarchy,
-        gender: valid.gender,
-        anio_desde: valid.anio_desde,
-        anio_hasta: valid.anio_hasta,
-        is_active: valid.is_active,
-      })
+      .update({ ...updateBase, monto_inscripcion: valid.monto_inscripcion ?? 0 })
       .eq("id", id)
       .select()
       .single();
+
+    if (error && /monto_inscripcion/i.test(error.message ?? "")) {
+      if ((valid.monto_inscripcion ?? 0) > 0) {
+        return {
+          success: false,
+          error:
+            "Falta ejecutar el script supabase_inscripcion_jugadores_tesoreria.sql en Supabase para guardar el monto de inscripción.",
+        };
+      }
+      const retry = await supabase.from("categories").update(updateBase).eq("id", id).select().single();
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (error) return { success: false, error: `Error al actualizar categoría: ${error.message}` };
 

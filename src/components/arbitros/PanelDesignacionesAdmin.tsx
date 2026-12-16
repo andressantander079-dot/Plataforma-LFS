@@ -1,16 +1,23 @@
 "use client";
 
 import { useMemo, useState, useTransition } from "react";
+import Link from "next/link";
 import {
   CalendarClock,
   CheckCircle2,
   CircleAlert,
+  ClipboardCheck,
+  Eye,
   Loader2,
   UserCheck,
   UserX,
   ShieldAlert,
+  ShieldCheck,
+  Trophy,
   X,
 } from "lucide-react";
+import { fechaCompletaConAnioArg } from "@/lib/core/rules/mensajeriaRules";
+import MatchDetailsModal from "@/components/fixture/MatchDetailsModal";
 import {
   conflictoHorario,
   estaBloqueado,
@@ -32,6 +39,8 @@ import {
  * El árbitro recibe el aviso por mensajería interna automáticamente.
  */
 export function PanelDesignacionesAdmin({ panel }: { panel: PanelDesignaciones }) {
+  const [tab, setTab] = useState<"pendientes" | "finalizados">("pendientes");
+  const [matchModalId, setMatchModalId] = useState<string | null>(null);
   const [seleccionados, setSeleccionados] = useState<Set<string>>(new Set());
   const [arbitroId, setArbitroId] = useState<string>("");
   const [modo, setModo] = useState<ModoDesignacion>("propuesta");
@@ -116,18 +125,38 @@ export function PanelDesignacionesAdmin({ panel }: { panel: PanelDesignaciones }
   };
 
   const fmtFecha = (iso: string | null) =>
-    iso
-      ? new Date(iso).toLocaleString("es-AR", {
-          weekday: "short",
-          day: "2-digit",
-          month: "2-digit",
-          hour: "2-digit",
-          minute: "2-digit",
-        })
-      : "A programar";
+    iso ? `${fechaCompletaConAnioArg(iso)} hs` : "A programar";
 
   return (
     <div className="flex flex-col gap-5">
+      {/* Pestañas Pendientes vs Finalizados */}
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setTab("pendientes")}
+          className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider inline-flex items-center gap-2 transition cursor-pointer ${
+            tab === "pendientes"
+              ? "bg-[#1A2A44] text-white shadow-sm"
+              : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-50"
+          }`}
+        >
+          <CalendarClock className="w-4 h-4 text-[#F97316]" />
+          Pendientes / En curso ({panel.partidos.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab("finalizados")}
+          className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider inline-flex items-center gap-2 transition cursor-pointer ${
+            tab === "finalizados"
+              ? "bg-[#1A2A44] text-white shadow-sm"
+              : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-50"
+          }`}
+        >
+          <Trophy className="w-4 h-4 text-[#F97316]" />
+          Finalizados ({panel.partidosFinalizados.length})
+        </button>
+      </div>
+
       {aviso && (
         <p
           className={`text-xs font-bold px-4 py-3 rounded-xl flex items-center gap-2 ${
@@ -140,8 +169,84 @@ export function PanelDesignacionesAdmin({ panel }: { panel: PanelDesignaciones }
         </p>
       )}
 
-      {/* Lista de partidos con checkbox */}
-      <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
+      {tab === "finalizados" ? (
+        <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-2">
+            <h2 className="font-bold text-sm text-[#1A2A44] flex items-center gap-2">
+              <Trophy className="w-4 h-4 text-[#F97316]" />
+              Partidos finalizados ({panel.partidosFinalizados.length})
+            </h2>
+          </div>
+          <ul className="divide-y divide-slate-100">
+            {panel.partidosFinalizados.map((p) => (
+              <li
+                key={p.id}
+                className="px-4 py-3.5 flex flex-wrap items-center justify-between gap-3"
+              >
+                <div className="flex-1 min-w-[220px]">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    {p.torneoNombre}
+                    {p.categoriaNombre ? ` · ${p.categoriaNombre}` : ""}
+                    {` · ${p.rama}`}
+                    {p.matchday ? ` · Fecha ${p.matchday}` : ""}
+                  </p>
+                  <p className="font-serif font-black text-[#1A2A44] text-sm flex items-center gap-2 flex-wrap">
+                    <span>{p.homeNombre}</span>
+                    <span className="font-mono text-xs px-2 py-0.5 rounded-lg bg-slate-100 text-[#1A2A44]">
+                      {p.homeScore ?? 0} - {p.awayScore ?? 0}
+                    </span>
+                    <span>{p.awayNombre}</span>
+                    {p.status === "wo" && (
+                      <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                        W.O.
+                      </span>
+                    )}
+                    {p.homologadoPorAdmin && (
+                      <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 inline-flex items-center gap-1">
+                        <ShieldCheck className="w-3 h-3" /> Homologado Admin
+                      </span>
+                    )}
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    {fmtFecha(p.scheduled_at)}
+                    {p.venueNombre ? ` · ${p.venueNombre}` : ""}
+                    {p.arbitroNombre ? ` · 1°: ${p.arbitroNombre}` : ""}
+                    {p.segundoArbitroNombre ? ` · 2°: ${p.segundoArbitroNombre}` : ""}
+                    {p.planilleroNombre ? ` · Planillero: ${p.planilleroNombre}` : ""}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => setMatchModalId(p.id)}
+                    title="Ver resultado oficial, 4 jugadores destacados y compartir placa deportiva"
+                    className="min-h-[44px] min-w-[44px] px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#1A2A44] text-xs font-black inline-flex items-center justify-center gap-1.5 transition cursor-pointer"
+                  >
+                    <Eye className="w-4 h-4 text-[#F97316]" /> Ver / Compartir
+                  </button>
+                  <Link
+                    href={`/arbitro/planillas/${p.id}?override=true`}
+                    title="Abrir planilla en Modo Secretaría para gestionar o re-homologar"
+                    className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#1A2A44] hover:bg-[#243B61] text-white text-xs font-black inline-flex items-center gap-1.5 transition"
+                  >
+                    <ClipboardCheck className="w-4 h-4 text-[#F97316]" />
+                    Homologar / Planilla
+                  </Link>
+                </div>
+              </li>
+            ))}
+            {panel.partidosFinalizados.length === 0 && (
+              <li className="px-5 py-10 text-center text-xs text-slate-400">
+                Todavía no hay partidos finalizados registrados.
+              </li>
+            )}
+          </ul>
+        </div>
+      ) : (
+        <>
+          {/* Lista de partidos con checkbox */}
+          <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-2">
           <h2 className="font-bold text-sm text-[#1A2A44] flex items-center gap-2">
             <CalendarClock className="w-4 h-4 text-[#F97316]" />
@@ -219,6 +324,14 @@ export function PanelDesignacionesAdmin({ panel }: { panel: PanelDesignaciones }
                       Sin árbitro
                     </span>
                   )}
+                  <Link
+                    href={`/arbitro/planillas/${p.id}?override=true`}
+                    title="Ingresar como Secretaría FVF con control total para gestionar o homologar esta planilla"
+                    className="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#1A2A44]/5 hover:bg-[#1A2A44] text-[#1A2A44] hover:text-white border border-[#1A2A44]/15 text-[10px] font-black inline-flex items-center gap-1 transition"
+                  >
+                    <ClipboardCheck className="w-3.5 h-3.5 text-[#F97316]" />
+                    Homologar / Gestionar Planilla
+                  </Link>
                 </div>
               </li>
             );
@@ -295,6 +408,15 @@ export function PanelDesignacionesAdmin({ panel }: { panel: PanelDesignaciones }
           </button>
         </div>
       </div>
+        </>
+      )}
+
+      {matchModalId && (
+        <MatchDetailsModal
+          matchId={matchModalId}
+          onClose={() => setMatchModalId(null)}
+        />
+      )}
     </div>
   );
 }

@@ -236,3 +236,119 @@ export function validarCategoriasPorAnio(
 
   return { ok: true };
 }
+
+// ============================================================================
+// ARANCEL Y PAGOS EN INSCRIPCIONES FUTURAS
+// ============================================================================
+
+function redondearMoneda(n: number): number {
+  return Math.round((Number.isFinite(n) ? n : 0) * 100) / 100;
+}
+
+export type EstadoEconomicoInscripcion =
+  | "historico"
+  | "sin_arancel"
+  | "pendiente_pago"
+  | "parcial"
+  | "saldado";
+
+export interface ResumenPagoInscripcion {
+  esInscripcionArancelada: boolean;
+  arancel: number;
+  montoInformado: number;
+  pagadoAprobado: number;
+  saldoPendiente: number;
+  saldoInformadoEstimado: number;
+  estadoEconomico: EstadoEconomicoInscripcion;
+}
+
+/**
+ * Calcula el resumen económico de una inscripción de jugador/a.
+ * - Si `arancel === null`, corresponde a un jugador histórico previo al cambio:
+ *   no genera deuda ni acciones retroactivas.
+ */
+export function calcularResumenPagoInscripcion(params: {
+  arancel: number | null | undefined;
+  montoInformado?: number | null;
+  pagadoAprobado?: number | null;
+}): ResumenPagoInscripcion {
+  if (params.arancel === null || params.arancel === undefined) {
+    return {
+      esInscripcionArancelada: false,
+      arancel: 0,
+      montoInformado: 0,
+      pagadoAprobado: 0,
+      saldoPendiente: 0,
+      saldoInformadoEstimado: 0,
+      estadoEconomico: "historico",
+    };
+  }
+
+  const arancel = Math.max(0, redondearMoneda(params.arancel));
+  const montoInformado = Math.max(0, redondearMoneda(params.montoInformado ?? 0));
+  const pagadoAprobado = Math.max(0, redondearMoneda(params.pagadoAprobado ?? 0));
+  const saldoPendiente = Math.max(0, redondearMoneda(arancel - pagadoAprobado));
+  const saldoInformadoEstimado = Math.max(0, redondearMoneda(arancel - montoInformado));
+
+  let estadoEconomico: EstadoEconomicoInscripcion;
+  if (arancel <= 0) {
+    estadoEconomico = "sin_arancel";
+  } else if (saldoPendiente <= 0) {
+    estadoEconomico = "saldado";
+  } else if (pagadoAprobado > 0) {
+    estadoEconomico = "parcial";
+  } else {
+    estadoEconomico = "pendiente_pago";
+  }
+
+  return {
+    esInscripcionArancelada: true,
+    arancel,
+    montoInformado,
+    pagadoAprobado,
+    saldoPendiente,
+    saldoInformadoEstimado,
+    estadoEconomico,
+  };
+}
+
+/** Valida que el monto declarado como abonado durante la inscripción sea consistente. */
+export function validarMontoAbonadoInscripcion(params: {
+  arancel: number;
+  montoAbonado: number;
+  tieneComprobante?: boolean;
+}): { ok: boolean; error?: string } {
+  const arancel = redondearMoneda(params.arancel);
+  const monto = redondearMoneda(params.montoAbonado);
+
+  if (!Number.isFinite(monto) || monto < 0) {
+    return { ok: false, error: "El monto abonado no puede ser negativo." };
+  }
+  if (arancel > 0 && monto > arancel) {
+    return {
+      ok: false,
+      error: "El monto abonado no puede superar el arancel de inscripción de la categoría.",
+    };
+  }
+  if (arancel > 0 && params.tieneComprobante && monto <= 0) {
+    return {
+      ok: false,
+      error: "Indicá el saldo que estás abonando con el comprobante adjunto.",
+    };
+  }
+  return { ok: true };
+}
+
+/**
+ * Regla de transición automática cuando se aprueba un pago en Tesorería:
+ * - Si el jugador ya estaba habilitado por la federación ('en_deuda') y salda el 100%, pasa a 'activo'.
+ * - Si el jugador sigue 'pendiente' o 'denegado' (sin habilitación federativa), NUNCA se habilita solo por pagar.
+ */
+export function estadoJugadorTrasSaldarCargo(
+  estadoActual: EstadoJugador | string | null | undefined,
+  saldoRestante: number
+): EstadoJugador | null {
+  if (saldoRestante > 0) return null;
+  if (estadoActual === "en_deuda") return "activo";
+  return null;
+}

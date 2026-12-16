@@ -215,6 +215,7 @@ export function estadoCargo(
 /** Etiquetas legibles para los tipos de cargo (FVF Voleibol). */
 export const TIPO_CARGO_UI: Record<string, string> = {
   inscripcion_torneo: "Inscripción a torneo",
+  inscripcion_jugador: "Inscripción de jugador/a",
   cuota_mensual: "Cuota mensual",
   cuota_anual: "Cuota anual / afiliación",
   multa_roja: "Multa · descalificación / expulsión",

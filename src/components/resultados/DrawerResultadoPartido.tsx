@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { motion, AnimatePresence } from "motion/react";
-import { X, ExternalLink, Share2, Check, Loader2, Sparkles } from "lucide-react";
+import { X, ExternalLink, Share2, Check, Loader2, Medal } from "lucide-react";
 import { obtenerResultadoPublicoConTarjetas } from "@/lib/actions/home.actions";
 import { EstadisticasPartidoVoley } from "@/components/estadisticas/EstadisticasPartidoVoley";
 import { TooltipFvf } from "@/components/ui/TooltipFvf";
@@ -36,21 +36,22 @@ type DatosResultado = {
  * - En tablet/desktop (md+): Panel lateral deslizante derecho.
  * - Bloquea el scroll del fondo, usa overscroll-contain y respeta safe-area-inset-bottom.
  */
+const suscribirMovil = (cb: () => void) => {
+  if (typeof window === "undefined") return () => {};
+  const mq = window.matchMedia("(max-width: 767px)");
+  mq.addEventListener("change", cb);
+  return () => mq.removeEventListener("change", cb);
+};
+
+const snapshotMovil = () =>
+  typeof window !== "undefined" ? window.matchMedia("(max-width: 767px)").matches : false;
+
 export function DrawerResultadoPartido({ matchId, onClose }: DrawerResultadoPartidoProps) {
   const [cargando, setCargando] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [datos, setDatos] = useState<DatosResultado | null>(null);
   const [copiado, setCopiado] = useState(false);
-  const [esMovil, setEsMovil] = useState(false);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const mq = window.matchMedia("(max-width: 767px)");
-    setEsMovil(mq.matches);
-    const onChange = (e: MediaQueryListEvent) => setEsMovil(e.matches);
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
-  }, []);
+  const esMovil = useSyncExternalStore(suscribirMovil, snapshotMovil, () => false);
 
   // Bloquear scroll del documento detrás del drawer/sheet mientras está abierto
   useEffect(() => {
@@ -63,36 +64,35 @@ export function DrawerResultadoPartido({ matchId, onClose }: DrawerResultadoPart
   }, [matchId]);
 
   useEffect(() => {
-    if (!matchId) {
-      setDatos(null);
-      setError(null);
-      return;
-    }
+    if (!matchId) return;
 
     let activo = true;
-    setCargando(true);
-    setError(null);
-
-    obtenerResultadoPublicoConTarjetas(matchId)
-      .then((res) => {
+    const cargar = async () => {
+      setCargando(true);
+      setError(null);
+      try {
+        const res = await obtenerResultadoPublicoConTarjetas(matchId);
         if (!activo) return;
         if (res.ok && res.partido && res.estadisticas) {
           setDatos({ partido: res.partido, estadisticas: res.estadisticas });
         } else {
           setError(res.error ?? "No se pudieron cargar las estadísticas de este partido.");
         }
-      })
-      .catch(() => {
+      } catch {
         if (activo) setError("Ocurrió un error al consultar el resultado.");
-      })
-      .finally(() => {
+      } finally {
         if (activo) setCargando(false);
-      });
+      }
+    };
 
+    void cargar();
     return () => {
       activo = false;
     };
   }, [matchId]);
+
+  const datosVisibles = matchId && datos?.partido.matchId === matchId ? datos : null;
+  const errorVisible = matchId ? error : null;
 
   useEffect(() => {
     if (!matchId) return;
@@ -149,15 +149,15 @@ export function DrawerResultadoPartido({ matchId, onClose }: DrawerResultadoPart
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <span className="w-8 h-8 rounded-xl bg-[#F97316] flex items-center justify-center shadow shrink-0">
-                    <Sparkles className="w-4 h-4 text-white" />
+                    <Medal className="w-4 h-4 text-white" />
                   </span>
                   <div className="min-w-0">
                     <p className="text-[10px] font-black uppercase tracking-widest text-[#F97316] truncate">
                       Figuras y Estadísticas FVF
                     </p>
                     <p className="text-xs sm:text-sm font-black truncate">
-                      {datos
-                        ? `${datos.partido.localNombre} vs ${datos.partido.visitanteNombre}`
+                      {datosVisibles
+                        ? `${datosVisibles.partido.localNombre} vs ${datosVisibles.partido.visitanteNombre}`
                         : "Cargando partido..."}
                     </p>
                   </div>
@@ -235,14 +235,14 @@ export function DrawerResultadoPartido({ matchId, onClose }: DrawerResultadoPart
                     Cargando tarjetas y estadísticas del partido...
                   </p>
                 </div>
-              ) : error ? (
+              ) : errorVisible ? (
                 <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-sm text-slate-500">
-                  {error}
+                  {errorVisible}
                 </div>
-              ) : datos ? (
+              ) : datosVisibles ? (
                 <EstadisticasPartidoVoley
-                  partido={datos.partido}
-                  estadisticas={datos.estadisticas}
+                  partido={datosVisibles.partido}
+                  estadisticas={datosVisibles.estadisticas}
                   miLado={null}
                   esAdmin={false}
                 />

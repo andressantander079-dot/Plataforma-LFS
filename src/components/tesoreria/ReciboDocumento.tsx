@@ -33,7 +33,7 @@ export function ReciboDocumento({ r }: { r: ReciboData }) {
       <div className="bg-[#1A2A44] text-white px-6 py-5 flex items-start justify-between gap-4">
         <div className="flex items-center gap-3">
           <div className="w-11 h-11 bg-[#F97316] rounded-full flex items-center justify-center font-black text-sm">
-            LFS
+            FVF
           </div>
           <div>
             <p className="font-serif font-black text-base leading-tight">

@@ -1,8 +1,9 @@
 import { redirect } from "next/navigation";
 import Link from "next/link";
-import { ClipboardList, ArrowRight, Gavel, Send, History, Undo2 } from "lucide-react";
+import { ClipboardList, ArrowRight, Gavel, Send, History, Undo2, CheckCircle2 } from "lucide-react";
 import { createLfsServerClient } from "@/lib/infrastructure/supabase/server";
 import { ESTADO_PASE_UI, type EstadoPase } from "@/lib/core/rules/pasesRules";
+import { leerEnvioDatosPase } from "@/lib/core/rules/tramitesRules";
 import { FormularioSolicitudPase } from "@/components/pases/FormularioSolicitudPase";
 import { DecisionClubOrigen } from "@/components/pases/DecisionClubOrigen";
 import { LinkFirma } from "@/components/pases/LinkFirma";
@@ -213,6 +214,11 @@ export default async function ClubTramites() {
                     </p>
                   </div>
                   {badge(p.status)}
+                  {leerEnvioDatosPase(p.metadata) && (
+                    <span className="text-[9px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap bg-emerald-100 text-emerald-700 inline-flex items-center gap-1">
+                      <CheckCircle2 className="w-3 h-3" /> Datos enviados
+                    </span>
+                  )}
                   {p.status === "5_PLAYER_SIGNATURE" && token && <LinkFirma token={token} />}
                   {p.status === "1_INIT_CLUB_A" && <BotonRetirarSolicitud transferId={p.id} />}
                   <Link
@@ -332,6 +338,11 @@ export default async function ClubTramites() {
                   </p>
                 </div>
                 {badge(p.status)}
+                {leerEnvioDatosPase(p.metadata) && (
+                  <span className="text-[9px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap bg-emerald-100 text-emerald-700 inline-flex items-center gap-1">
+                    <CheckCircle2 className="w-3 h-3" /> Datos enviados
+                  </span>
+                )}
                 <Link
                   href={`/club/tramites/pase/${p.id}`}
                   className="text-[10px] font-bold px-2.5 py-1.5 rounded-lg border border-slate-300 text-slate-600 hover:border-[#F97316] hover:text-[#F97316] transition"

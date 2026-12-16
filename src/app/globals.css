@@ -97,3 +97,48 @@ body {
   border-left-color: #f97316;
   color: #e2e8f0;
 }
+
+/* ============================================================
+   PLANILLA OFICIAL A4 FVF — Reglas de impresión (@media print)
+   Formato vertical A4 exacto (210mm x 297mm) con colores fieles
+   y protección contra cortes de página en bloques legales.
+   ============================================================ */
+@page {
+  size: A4 portrait;
+  margin: 8mm;
+}
+
+@media print {
+  html,
+  body {
+    background: #ffffff !important;
+    color: #1a2a44 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    print-color-adjust: exact !important;
+    -webkit-print-color-adjust: exact !important;
+  }
+
+  .acta-oficial-a4 {
+    width: 100% !important;
+    max-width: 194mm !important;
+    min-height: auto !important;
+    margin: 0 auto !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    print-color-adjust: exact !important;
+    -webkit-print-color-adjust: exact !important;
+  }
+
+  .acta-bloque-indivisible {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .acta-tabla-filas tr {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+}

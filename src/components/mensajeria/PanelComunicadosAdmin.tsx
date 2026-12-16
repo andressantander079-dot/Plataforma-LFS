@@ -19,7 +19,7 @@ import {
   type ComunicadoResumen,
   type LecturaComunicado,
 } from "@/lib/actions/mensajeria.actions";
-import { PRIORIDADES_MENSAJE } from "@/lib/core/rules/mensajeriaRules";
+import { PRIORIDADES_MENSAJE, fechaCompletaConAnioArg } from "@/lib/core/rules/mensajeriaRules";
 
 /**
  * COMUNICADOS ENVIADOS Y SEGUIMIENTO DE LECTURA INDIVIDUAL — Panel de la federación.
@@ -28,13 +28,7 @@ import { PRIORIDADES_MENSAJE } from "@/lib/core/rules/mensajeriaRules";
  */
 
 function fechaLarga(iso: string) {
-  return new Intl.DateTimeFormat("es-AR", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(new Date(iso));
+  return fechaCompletaConAnioArg(iso) || iso;
 }
 
 type FiltroLectura = "todos" | "leidos" | "pendientes";

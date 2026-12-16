@@ -7,6 +7,7 @@ import {
   aprobarRevisionPase,
   decidirPaseOrigen,
   regenerarLinkFirma,
+  reenviarLinkFirmaPase,
   completarPase,
 } from "@/lib/actions/pases.actions";
 import {
@@ -18,6 +19,7 @@ import {
   calcularCargoPrevisto,
   armarChecklist,
   timelineDePase,
+  leerEnvioDatosPase,
   type RecargoModo,
   type FeeRegla,
   type TabBandeja,
@@ -28,6 +30,12 @@ import {
 import type { EstadoPase } from "@/lib/core/rules/pasesRules";
 import { esEstadoTerminal } from "@/lib/core/rules/pasesRules";
 import { DOCUMENTOS_INSCRIPCION } from "@/lib/core/rules/jugadoresRules";
+import { formatoPesos, redondear } from "@/lib/core/tesoreria/money";
+import {
+  registrarMovimientoInscripcionJugador,
+  type MetodoPagoInscripcion,
+  type OrigenCobroInscripcion,
+} from "@/lib/infrastructure/inscripcionTesoreria";
 
 /**
  * TRÁMITES — Acciones de servidor (Paso 15)
@@ -199,11 +207,18 @@ function jugadorNombrePila(players: unknown): string {
   return j ? `${j.first_name} ${j.last_name}` : "el jugador";
 }
 
-/** Aviso interno al club por mensajería (mismo mecanismo que los avisos de pases). */
-async function avisarClub(clubId: string | null, texto: string, senderId: string) {
-  if (!clubId) return;
+/** Aviso interno al club por mensajería (actualiza last_message_at y soporta metadata). */
+async function avisarClub(
+  clubId: string | null,
+  texto: string,
+  senderId: string,
+  metadata?: Record<string, unknown>
+) {
+  if (!clubId || !senderId) return;
   try {
     const admin = createLfsAdminClient();
+    const ahoraIso = new Date().toISOString();
+
     let { data: conv } = await admin
       .from("conversations")
       .select("id")
@@ -212,17 +227,46 @@ async function avisarClub(clubId: string | null, texto: string, senderId: string
     if (!conv) {
       const { data: nueva } = await admin
         .from("conversations")
-        .insert({ club_id: clubId, last_message_at: new Date().toISOString() })
+        .insert({ club_id: clubId, last_message_at: ahoraIso })
         .select("id")
         .single();
       conv = nueva;
+      if (!conv) {
+        const { data: relectura } = await admin
+          .from("conversations")
+          .select("id")
+          .eq("club_id", clubId)
+          .maybeSingle();
+        conv = relectura;
+      }
     }
     if (!conv) return;
-    await admin.from("messages").insert({
+
+    const payload: Record<string, unknown> = {
       conversation_id: conv.id,
       sender_id: senderId,
       body: texto,
-    });
+    };
+    if (metadata && Object.keys(metadata).length > 0) {
+      payload.metadata = metadata;
+    }
+
+    let { error: errorInsert } = await admin.from("messages").insert(payload);
+    if (errorInsert && payload.metadata) {
+      const { error: errorSinMeta } = await admin.from("messages").insert({
+        conversation_id: conv.id,
+        sender_id: senderId,
+        body: texto,
+      });
+      errorInsert = errorSinMeta;
+    }
+
+    if (!errorInsert) {
+      await admin
+        .from("conversations")
+        .update({ last_message_at: ahoraIso })
+        .eq("id", conv.id);
+    }
   } catch {
     // El aviso es un plus: nunca corta el trámite
   }
@@ -233,6 +277,8 @@ function revalidarTramites() {
   revalidatePath("/admin/tramites/configuracion");
   revalidatePath("/admin/configuracion");
   revalidatePath("/club/tramites");
+  revalidatePath("/admin/mensajeria");
+  revalidatePath("/club/mensajeria");
 }
 
 function mapearSettings(row: Record<string, unknown>): SettingsMercado {
@@ -496,8 +542,11 @@ export async function obtenerDetallePaseAdmin(transferId: string): Promise<Detal
   });
   const trabado = estaTrabado(estado, ultima, settings.alerta_trabado_horas);
 
+  const envioDatos = leerEnvioDatosPase(meta);
+
   const checklist = armarChecklist({
     tieneDocumentos: (documentos ?? []).length > 0,
+    datosEnviadosPorClub: envioDatos?.clubNombre ?? null,
     ventanaAbierta: !!ventanaAbierta,
     tieneDeudaBloqueante: pase.deuda_modo === "bloqueante" && Number(pase.deuda_monto ?? 0) > 0,
     deudaSaldada: !!pase.deuda_saldada || !!meta.deuda_saldada_at,
@@ -562,15 +611,18 @@ export async function recordarPase(transferId: string) {
 
   let destinoClub: string | null = null;
   let texto = "";
+  let tokenActualizado: string | null = null;
   switch (pase.status as EstadoPase) {
     case "4_CLUB_B_DECISION":
       destinoClub = pase.from_club_id;
       texto = `⏰ Recordatorio de la federación: el pase de ${jugador} espera el DICTAMEN de tu club. Entrá a Trámites y aprobá o rechazá con motivo.`;
       break;
-    case "5_PLAYER_SIGNATURE":
-      destinoClub = pase.to_club_id;
-      texto = `⏰ Recordatorio de la federación: el pase de ${jugador} espera la FIRMA del jugador. Compartile el link de firma desde Trámites (dura 72 hs).`;
+    case "5_PLAYER_SIGNATURE": {
+      const resFirma = await reenviarLinkFirmaPase(transferId);
+      if (resFirma.error) return { error: resFirma.error };
+      tokenActualizado = resFirma.token ?? null;
       break;
+    }
     default:
       // Turno de la liga: se notifica a ambos para que sepan que está en revisión
       texto = `⏰ El pase de ${jugador} está en revisión de la federación. Les avisamos apenas avance.`;
@@ -579,14 +631,21 @@ export async function recordarPase(transferId: string) {
   }
   if (destinoClub) await avisarClub(destinoClub, texto, user.id);
 
+  const metaActualizada: Record<string, unknown> = {
+    ...meta,
+    ...(tokenActualizado ? { firma_token: tokenActualizado } : {}),
+    recordatorio_at: new Date().toISOString(),
+  };
+
   await supabase
     .from("transfers")
-    .update({ metadata: { ...meta, recordatorio_at: new Date().toISOString() } })
+    .update({ metadata: metaActualizada })
     .eq("id", transferId);
 
   await auditar(supabase, user.id, "pase_recordatorio", null, { transferId, estado: pase.status });
   revalidarTramites();
   revalidatePath(`/admin/tramites/pases/${transferId}`);
+  revalidatePath(`/club/tramites/pase/${transferId}`);
   return { ok: true };
 }
 
@@ -614,7 +673,7 @@ export async function destrabarPase(transferId: string) {
       res = await aprobarRevisionPase(transferId);
       break;
     case "4_CLUB_B_DECISION":
-      res = await decidirPaseOrigen(transferId, true);
+      res = await decidirPaseOrigen(transferId, true, undefined, null, "destrabe");
       break;
     case "5_PLAYER_SIGNATURE":
       res = await regenerarLinkFirma(transferId);
@@ -630,6 +689,7 @@ export async function destrabarPase(transferId: string) {
   await auditar(supabase, user.id, "pase_destrabado", { estado: pase.status }, { transferId });
   revalidarTramites();
   revalidatePath(`/admin/tramites/pases/${transferId}`);
+  revalidatePath(`/club/tramites/pase/${transferId}`);
   return { ok: true };
 }
 
@@ -695,6 +755,15 @@ export interface InscripcionJugadorTramite {
   clubNombre: string;
   categoriaNombre: string;
   createdAt: string;
+  /** NULL = jugador histórico previo a aranceles de inscripción; >= 0 = arancel aplicable */
+  inscripcionArancel: number | null;
+  inscripcionMontoInformado: number;
+  inscripcionChargeId: string | null;
+  chargeStatus: string | null;
+  pagadoTesoreria: number;
+  enRevisionTesoreria: number;
+  saldoPendiente: number;
+  ultimoRecibo: string | null;
 }
 
 export interface BandejaInscripcionesData {
@@ -712,13 +781,13 @@ export interface BandejaInscripcionesData {
 export async function obtenerInscripcionesTramites(): Promise<BandejaInscripcionesData> {
   const admin = createLfsAdminClient();
 
-  const { data: rows } = await admin
+  const { data: rowsInit, error: rowsErr } = await admin
     .from("player_categories")
     .select(`
       player_id,
       club_id,
       clubs:club_id ( id, name ),
-      categories:category_id ( id, name ),
+      categories:category_id ( id, name, monto_inscripcion ),
       players:player_id (
         id,
         dni,
@@ -728,9 +797,36 @@ export async function obtenerInscripcionesTramites(): Promise<BandejaInscripcion
         foto_path,
         status,
         documents,
+        inscripcion_arancel,
+        inscripcion_monto_informado,
+        inscripcion_charge_id,
         created_at
       )
     `);
+  let rows = rowsInit;
+
+  if (rowsErr) {
+    const fb = await admin
+      .from("player_categories")
+      .select(`
+        player_id,
+        club_id,
+        clubs:club_id ( id, name ),
+        categories:category_id ( id, name ),
+        players:player_id (
+          id,
+          dni,
+          first_name,
+          last_name,
+          fecha_nacimiento,
+          foto_path,
+          status,
+          documents,
+          created_at
+        )
+      `);
+    rows = (fb.data ?? []) as unknown as typeof rows;
+  }
 
   const urlFotos = `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/fotos-jugadores/`;
   const agrupados = new Map<string, InscripcionJugadorTramite>();
@@ -739,7 +835,7 @@ export async function obtenerInscripcionesTramites(): Promise<BandejaInscripcion
     player_id: string;
     club_id: string;
     clubs: { id: string; name: string } | null;
-    categories: { id: string; name: string } | null;
+    categories: { id: string; name: string; monto_inscripcion?: number | null } | null;
     players: {
       id: string;
       dni: string;
@@ -749,8 +845,61 @@ export async function obtenerInscripcionesTramites(): Promise<BandejaInscripcion
       foto_path: string | null;
       status: string;
       documents: Record<string, string> | null;
+      inscripcion_arancel?: number | null;
+      inscripcion_monto_informado?: number | null;
+      inscripcion_charge_id?: string | null;
       created_at: string;
     } | null;
+  }
+
+  // Pre-cargar cargos y pagos aprobados/pendientes de Tesorería para jugadores con trámite económico
+  const chargeIds = Array.from(
+    new Set(
+      ((rows ?? []) as unknown as PlayerCatRow[])
+        .map((r) => r.players?.inscripcion_charge_id)
+        .filter((id): id is string => Boolean(id))
+    )
+  );
+
+  const cargoPorId = new Map<string, { monto: number; status: string }>();
+  const pagosPorCargo = new Map<
+    string,
+    { aprobado: number; enRevision: number; ultimoRecibo: string | null }
+  >();
+
+  if (chargeIds.length > 0) {
+    const [{ data: cargos }, { data: pagos }] = await Promise.all([
+      admin.from("treasury_charges").select("id, monto, status").in("id", chargeIds),
+      admin
+        .from("treasury_payments")
+        .select("charge_id, monto, status, receipt_number, created_at")
+        .in("charge_id", chargeIds)
+        .order("created_at", { ascending: false }),
+    ]);
+
+    for (const c of cargos ?? []) {
+      cargoPorId.set(c.id as string, {
+        monto: Number(c.monto ?? 0),
+        status: (c.status as string) ?? "pendiente",
+      });
+    }
+    for (const p of pagos ?? []) {
+      const cid = p.charge_id as string;
+      const entry = pagosPorCargo.get(cid) ?? {
+        aprobado: 0,
+        enRevision: 0,
+        ultimoRecibo: null,
+      };
+      if (p.status === "aprobado") {
+        entry.aprobado = redondear(entry.aprobado + Number(p.monto ?? 0));
+        if (!entry.ultimoRecibo && p.receipt_number) {
+          entry.ultimoRecibo = String(p.receipt_number);
+        }
+      } else if (p.status === "pendiente") {
+        entry.enRevision = redondear(entry.enRevision + Number(p.monto ?? 0));
+      }
+      pagosPorCargo.set(cid, entry);
+    }
   }
 
   for (const r of (rows ?? []) as unknown as PlayerCatRow[]) {
@@ -776,6 +925,18 @@ export async function obtenerInscripcionesTramites(): Promise<BandejaInscripcion
       normalizedStatus = pl.status;
     }
 
+    const arancel =
+      pl.inscripcion_arancel !== undefined && pl.inscripcion_arancel !== null
+        ? redondear(Number(pl.inscripcion_arancel))
+        : null;
+    const cid = pl.inscripcion_charge_id ?? null;
+    const cargoInfo = cid ? cargoPorId.get(cid) : undefined;
+    const pagosInfo = cid ? pagosPorCargo.get(cid) : undefined;
+    const pagadoTesoreria = pagosInfo?.aprobado ?? 0;
+    const baseTotal = cargoInfo ? cargoInfo.monto : (arancel ?? 0);
+    const saldoPendiente =
+      arancel !== null ? Math.max(0, redondear(baseTotal - pagadoTesoreria)) : 0;
+
     agrupados.set(pl.id, {
       playerId: pl.id,
       dni: pl.dni,
@@ -792,6 +953,14 @@ export async function obtenerInscripcionesTramites(): Promise<BandejaInscripcion
       clubNombre: club?.name ?? "Club",
       categoriaNombre: cat?.name ?? "Sin categoría",
       createdAt: pl.created_at,
+      inscripcionArancel: arancel,
+      inscripcionMontoInformado: redondear(Number(pl.inscripcion_monto_informado ?? 0)),
+      inscripcionChargeId: cid,
+      chargeStatus: cargoInfo?.status ?? null,
+      pagadoTesoreria,
+      enRevisionTesoreria: pagosInfo?.enRevision ?? 0,
+      saldoPendiente,
+      ultimoRecibo: pagosInfo?.ultimoRecibo ?? null,
     });
   }
 
@@ -872,4 +1041,186 @@ export async function cambiarEstadoInscripcionJugador(
   revalidatePath("/admin/equipos");
   revalidatePath("/club/planteles");
   return { ok: true };
+}
+
+/**
+ * Resolución integral de una inscripción desde Trámites con registro automático en Tesorería:
+ *  - Si `arancel > 0` y se cobra un monto (`montoCobrarAhora > 0`) o se solicita generar el cargo pendiente,
+ *    crea/actualiza el cargo (`inscripcion_jugador`) en Tesorería y emite recibo oficial por lo abonado.
+ *  - Si queda saldo sin abonar (`saldoRestante > 0`), el cargo queda disponible en `/club/finanzas`
+ *    y `/admin/tesoreria` para el segundo pago.
+ *  - Habilita al jugador como `'en_deuda'` (puede jugar) o `'activo'` (si saldó), o lo mantiene
+ *    `'pendiente'` / `'denegado'` (NO puede formar parte del plantel para los encuentros).
+ */
+export async function resolverInscripcionConTesoreriaAction(params: {
+  playerId: string;
+  nuevoEstado: "activo" | "en_deuda" | "pendiente" | "denegado";
+  montoCobrarAhora: number;
+  generarCargoPendiente: boolean;
+  metodo?: MetodoPagoInscripcion;
+  origenCobro?: OrigenCobroInscripcion;
+  fechaVencimiento?: string | null;
+  motivo?: string;
+}): Promise<{ ok: boolean; error?: string; recibo?: string | null; saldoRestante?: number }> {
+  const { user } = await requerirAdmin();
+  const admin = createLfsAdminClient();
+
+  const { data: player, error: fetchErr } = await admin
+    .from("players")
+    .select(
+      "id, first_name, last_name, status, documents, inscripcion_arancel, inscripcion_monto_informado, inscripcion_charge_id"
+    )
+    .eq("id", params.playerId)
+    .single();
+
+  if (fetchErr && /inscripcion_arancel/i.test(fetchErr.message ?? "")) {
+    return {
+      ok: false,
+      error:
+        "Falta ejecutar el script supabase_inscripcion_jugadores_tesoreria.sql en Supabase para gestionar cobros desde Trámites.",
+    };
+  }
+  if (fetchErr || !player) {
+    return { ok: false, error: "El jugador no existe." };
+  }
+
+  const { data: pc } = await admin
+    .from("player_categories")
+    .select("club_id, categories(name)")
+    .eq("player_id", params.playerId)
+    .limit(1)
+    .maybeSingle();
+
+  const clubId = (pc?.club_id as string | undefined) ?? null;
+  const catNombre =
+    ((pc?.categories as unknown as { name: string } | null)?.name as string | undefined) ?? "";
+
+  const arancel =
+    player.inscripcion_arancel !== undefined && player.inscripcion_arancel !== null
+      ? redondear(Number(player.inscripcion_arancel))
+      : null;
+
+  const montoCobrar = Math.max(0, redondear(params.montoCobrarAhora || 0));
+  let reciboEmitido: string | null = null;
+  let saldoFinal = 0;
+
+  if (
+    params.nuevoEstado !== "denegado" &&
+    arancel !== null &&
+    arancel > 0 &&
+    (montoCobrar > 0 || params.generarCargoPendiente)
+  ) {
+    if (!clubId) {
+      return { ok: false, error: "El jugador no tiene un club vinculado." };
+    }
+
+    const docs = (player.documents ?? {}) as Record<string, string>;
+    const mov = await registrarMovimientoInscripcionJugador({
+      admin,
+      operatorUserId: user.id,
+      playerId: params.playerId,
+      clubId,
+      playerNombreCompleto: `${player.last_name}, ${player.first_name}`,
+      categoriaNombre: catNombre,
+      arancel,
+      montoCobrarAhora: montoCobrar,
+      metodo: params.metodo ?? "transferencia",
+      origenCobro: params.origenCobro ?? "club_comprobante",
+      fechaVencimiento: params.fechaVencimiento ?? null,
+      observacion: params.motivo?.trim() || null,
+      comprobanteDocPath: docs.comprobante_federacion ?? null,
+    });
+
+    if (!mov.ok) {
+      return { ok: false, error: mov.error ?? "No se pudo registrar el movimiento en Tesorería." };
+    }
+
+    reciboEmitido = mov.receiptNumber ?? null;
+    saldoFinal = mov.saldoRestante ?? 0;
+
+    if (params.nuevoEstado === "activo" && saldoFinal > 0) {
+      // Si se pagó parcial y querían habilitar, debe quedar 'en_deuda' (no 'activo' sin saldar)
+      return {
+        ok: false,
+        error: `Queda un saldo pendiente de ${formatoPesos(saldoFinal)}. Elegí "Habilitar con deuda" para que pueda jugar mientras abona el resto, o "Mantener pendiente".`,
+      };
+    }
+  } else if (arancel !== null && arancel > 0 && params.nuevoEstado === "activo") {
+    // Verificar si ya tiene todo pagado en Tesorería antes de aprobar como 'activo'
+    if (player.inscripcion_charge_id) {
+      const [{ data: cRow }, { data: pagosRow }] = await Promise.all([
+        admin
+          .from("treasury_charges")
+          .select("monto")
+          .eq("id", player.inscripcion_charge_id)
+          .single(),
+        admin
+          .from("treasury_payments")
+          .select("monto")
+          .eq("charge_id", player.inscripcion_charge_id)
+          .eq("status", "aprobado"),
+      ]);
+      const pagado = redondear(
+        (pagosRow ?? []).reduce((s, p) => s + Number(p.monto ?? 0), 0)
+      );
+      const saldoActual = cRow ? Math.max(0, redondear(Number(cRow.monto) - pagado)) : arancel;
+      if (saldoActual > 0) {
+        return {
+          ok: false,
+          error: `Todavía falta abonar ${formatoPesos(saldoActual)}. Registrá el cobro o elegí "Habilitar con deuda".`,
+        };
+      }
+    } else {
+      return {
+        ok: false,
+        error: `Esta inscripción tiene arancel de ${formatoPesos(arancel)}. Registrá el cobro o generá el cargo en Tesorería antes de aprobar.`,
+      };
+    }
+  }
+
+  const updatePlayer: Record<string, unknown> = { status: params.nuevoEstado };
+  if (params.motivo?.trim()) {
+    updatePlayer.motivo_resolucion = params.motivo.trim();
+  }
+
+  const { error: dbError } = await admin
+    .from("players")
+    .update(updatePlayer)
+    .eq("id", params.playerId);
+
+  if (dbError) {
+    return { ok: false, error: `Error al actualizar estado del jugador: ${dbError.message}` };
+  }
+
+  if (clubId) {
+    const estadoLabels: Record<string, string> = {
+      activo: "APROBADA (Habilitado para competir)",
+      en_deuda: "EN DEUDA (Habilitado para competir con cargo pendiente en Tesorería)",
+      denegado: "DENEGADA (No habilitado para encuentros)",
+      pendiente: "EN REVISIÓN (No habilitado para encuentros hasta completar auditoría)",
+    };
+    const partes: string[] = [
+      `📋 Inscripción de jugador: La federación actualizó a ${player.last_name}, ${player.first_name} a ${estadoLabels[params.nuevoEstado]}.`,
+    ];
+    if (reciboEmitido && montoCobrar > 0) {
+      partes.push(`Cobro registrado en Tesorería por ${formatoPesos(montoCobrar)} (Recibo ${reciboEmitido}).`);
+    }
+    if (saldoFinal > 0) {
+      partes.push(`Saldo pendiente: ${formatoPesos(saldoFinal)} (disponible en Finanzas para el siguiente pago).`);
+    }
+    if (params.motivo?.trim()) {
+      partes.push(`Observación: ${params.motivo.trim()}`);
+    }
+    await avisarClub(clubId, partes.join(" "), user.id);
+  }
+
+  revalidarTramites();
+  revalidatePath("/admin/tramites");
+  revalidatePath("/admin/tesoreria");
+  revalidatePath("/admin/tesoreria/movimientos");
+  revalidatePath("/admin/equipos");
+  revalidatePath("/club/planteles");
+  revalidatePath("/club/finanzas");
+  revalidatePath("/club/dashboard");
+  return { ok: true, recibo: reciboEmitido, saldoRestante: saldoFinal };
 }

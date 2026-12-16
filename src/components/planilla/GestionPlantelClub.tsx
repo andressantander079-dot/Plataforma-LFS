@@ -25,6 +25,7 @@ import {
   confirmarMiConvocatoria,
   guardarNumeroCamisetaConvocado,
   type Convocable,
+  type NoHabilitadoConvocatoria,
   type PlanillaCompleta,
 } from "@/lib/actions/planilla.actions";
 
@@ -126,6 +127,7 @@ function PanelConvocatoria({
   const [error, setError] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
   const [convocables, setConvocables] = useState<Convocable[]>([]);
+  const [noHabilitados, setNoHabilitados] = useState<NoHabilitadoConvocatoria[]>([]);
   const [planilla, setPlanilla] = useState<PlanillaCompleta | null>(null);
   const [busqueda, setBusqueda] = useState("");
   const [pendiente, startTransition] = useTransition();
@@ -136,16 +138,34 @@ function PanelConvocatoria({
       obtenerPlanilla(matchId),
     ]);
     if (resConv.error) setError(resConv.error);
-    else setConvocables(resConv.convocables ?? []);
+    else {
+      setConvocables(resConv.convocables ?? []);
+      setNoHabilitados(resConv.noHabilitados ?? []);
+    }
     setPlanilla(resPlan);
     setCargando(false);
   }
 
   // carga inicial al abrir el panel
   useEffect(() => {
-    void recargar();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    let activo = true;
+    void Promise.all([
+      obtenerConvocables(matchId, teamId),
+      obtenerPlanilla(matchId),
+    ]).then(([resConv, resPlan]) => {
+      if (!activo) return;
+      if (resConv.error) setError(resConv.error);
+      else {
+        setConvocables(resConv.convocables ?? []);
+        setNoHabilitados(resConv.noHabilitados ?? []);
+      }
+      setPlanilla(resPlan);
+      setCargando(false);
+    });
+    return () => {
+      activo = false;
+    };
+  }, [matchId, teamId]);
 
   function ejecutar(accion: () => Promise<{ ok?: boolean; error?: string }>, mensajeOk?: string) {
     setError(null);
@@ -162,7 +182,7 @@ function PanelConvocatoria({
 
   const misConvocados = (planilla?.convocados ?? []).filter((c) => c.teamId === teamId);
   const idsConvocados = new Set(misConvocados.map((c) => c.playerId));
-  const filtroBusqueda = (c: Convocable) =>
+  const filtroBusqueda = (c: { nombre: string; dni: string }) =>
     busqueda.trim() === "" ||
     c.nombre.toLowerCase().includes(busqueda.toLowerCase()) ||
     c.dni.includes(busqueda.trim());
@@ -262,11 +282,10 @@ function PanelConvocatoria({
                         disabled={pendiente}
                         onClick={() => ejecutar(() => alternarTitular(c.id))}
                         title={c.esTitular ? "Pasar a suplente" : "Pasar a titular"}
-                        className={`p-1.5 rounded-lg transition-colors ${
-                          c.esTitular
-                            ? "text-[#F97316] bg-orange-50"
-                            : "text-slate-300 hover:text-[#F97316] hover:bg-orange-50"
-                        }`}
+                        className={`p-1.5 rounded-lg transition-colors ${c.esTitular
+                          ? "text-[#F97316] bg-orange-50"
+                          : "text-slate-300 hover:text-[#F97316] hover:bg-orange-50"
+                          }`}
                       >
                         <Star className="w-4 h-4" fill={c.esTitular ? "currentColor" : "none"} />
                       </button>
@@ -352,6 +371,31 @@ function PanelConvocatoria({
                         >
                           <p className="text-sm font-bold text-slate-500 truncate">{c.nombre}</p>
                           <p className="text-[10px] text-red-600 font-semibold">{c.suspendido}</p>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {/* Sin habilitación federativa (pendiente / denegado / inactivo) */}
+                {noHabilitados.length > 0 && (
+                  <div className="mt-3 border-t border-slate-100 pt-3">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-amber-700 mb-1.5 flex items-center gap-1">
+                      <Ban className="w-3 h-3" /> Sin habilitación FVF — bloqueados para encuentros
+                    </p>
+                    <ul className="flex flex-col gap-1.5">
+                      {noHabilitados.filter(filtroBusqueda).map((n) => (
+                        <li
+                          key={n.playerId}
+                          className="bg-amber-50/60 border border-amber-200/70 rounded-xl px-3 py-2 opacity-85"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-sm font-bold text-slate-600 truncate">{n.nombre}</p>
+                            <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 shrink-0">
+                              {n.statusLabel}
+                            </span>
+                          </div>
+                          <p className="text-[10px] text-amber-800 font-medium">{n.motivo}</p>
                         </li>
                       ))}
                     </ul>

@@ -11,6 +11,11 @@ import {
   validarArchivoAdjunto,
   formatearTamanioArchivo,
   validarFechaProgramada,
+  horaCortaArg,
+  fechaDiaMesArg,
+  fechaCompletaSinAnioArg,
+  fechaCompletaConAnioArg,
+  etiquetaDiaChatArg,
   TIPOGRAFIAS_DISPONIBLES,
   TAMANIOS_FUENTE_DISPONIBLES,
   CATEGORIAS_MENSAJE,
@@ -243,5 +248,17 @@ describe("validaciones del compositor, adjuntos (10 MB) y programación", () => 
     expect(TAMANIOS_FUENTE_DISPONIBLES.length).toBeGreaterThanOrEqual(8);
     expect(CATEGORIAS_MENSAJE.length).toBeGreaterThanOrEqual(5);
     expect(Object.keys(PRIORIDADES_MENSAJE)).toEqual(["normal", "importante", "urgente"]);
+  });
+
+  it("formatea fechas de mensajería de forma determinista (sin mismatch de hidratación)", () => {
+    // 2026-11-09T19:15:00Z -> en Argentina (UTC-3) es 9 de noviembre, 16:15 hs
+    const iso = "2026-11-09T19:15:00.000Z";
+    expect(horaCortaArg(iso)).toBe("16:15");
+    expect(fechaDiaMesArg(iso)).toBe("09/11");
+    expect(fechaCompletaSinAnioArg(iso)).toBe("9 de noviembre, 16:15 hs");
+    expect(fechaCompletaConAnioArg(iso)).toBe("9 nov. 2026, 16:15 hs");
+    expect(etiquetaDiaChatArg(iso, null, null)).toBe("9 de noviembre de 2026");
+    expect(etiquetaDiaChatArg(iso, "2026-11-09", "2026-11-08")).toBe("Hoy");
+    expect(etiquetaDiaChatArg(iso, "2026-11-10", "2026-11-09")).toBe("Ayer");
   });
 });

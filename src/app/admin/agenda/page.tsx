@@ -3,7 +3,7 @@ import { obtenerAgendaAdmin } from "@/lib/actions/agenda.actions";
 import { AgendaAdmin } from "@/components/agenda/AgendaAdmin";
 
 export const metadata = {
-  title: "Agenda y Eventos | Admin LFS",
+  title: "Agenda y Eventos | Admin FVF",
   description: "Calendario de reuniones de delegados, congresos y cierres de inscripción.",
 };
 

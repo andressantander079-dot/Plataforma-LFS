@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { ArrowLeft, FileBadge, Radio } from "lucide-react";
+import { ArrowLeft, ClipboardCheck, FileBadge, Radio } from "lucide-react";
 import { obtenerPlanilla } from "@/lib/actions/planilla.actions";
 import { obtenerPlanillaEnVivo } from "@/lib/actions/planilla-en-vivo.actions";
 import { obtenerEstadisticasPartidoVoley } from "@/lib/actions/voley.actions";
@@ -49,6 +49,12 @@ export default async function PlanillaAdmin({
           <ArrowLeft className="w-4 h-4" /> Volver al torneo
         </Link>
         <div className="ml-auto flex items-center gap-2 flex-wrap">
+          <Link
+            href={`/arbitro/planillas/${matchId}?override=true`}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#F97316] hover:bg-orange-600 text-white text-xs font-black px-3.5 py-2 transition"
+          >
+            <ClipboardCheck className="w-4 h-4" /> Homologar / Gestionar Planilla
+          </Link>
           <Link
             href={`/en-vivo/${matchId}`}
             target="_blank"

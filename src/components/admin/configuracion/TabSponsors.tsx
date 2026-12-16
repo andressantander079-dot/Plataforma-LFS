@@ -10,7 +10,7 @@ import {
   CheckCircle2,
   XCircle,
   Trophy,
-  Sparkles,
+  Gem,
   Award,
 } from "lucide-react";
 import type { SponsorItem } from "@/lib/core/rules/configuracionRules";
@@ -40,7 +40,7 @@ export function TabSponsors({
     { label: string; bg: string; text: string; icon: typeof Trophy }
   > = {
     main: { label: "Main Sponsor (Titular)", bg: "bg-amber-500", text: "text-white", icon: Trophy },
-    platino: { label: "Sponsor Platino", bg: "bg-slate-700", text: "text-slate-100", icon: Sparkles },
+    platino: { label: "Sponsor Platino", bg: "bg-slate-700", text: "text-slate-100", icon: Gem },
     oro: { label: "Sponsor Oro", bg: "bg-amber-100", text: "text-amber-800", icon: Award },
     plata: { label: "Sponsor Plata", bg: "bg-slate-100", text: "text-slate-700", icon: Award },
     bronce: { label: "Sponsor Bronce", bg: "bg-orange-100", text: "text-orange-800", icon: Award },

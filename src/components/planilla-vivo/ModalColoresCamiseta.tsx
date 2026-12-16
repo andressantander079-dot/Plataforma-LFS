@@ -195,15 +195,22 @@ export function ModalColoresCamiseta({
 }: ModalColoresCamisetaProps) {
   const [primario, setPrimario] = useState(() => normalizarHex(primarioActual, "#1A2A44"));
   const [secundario, setSecundario] = useState(() => normalizarHex(secundarioActual, "#F97316"));
+  const [prevSync, setPrevSync] = useState({ abierto, primarioActual, secundarioActual });
   const idPrimario = useId();
   const idSecundario = useId();
   const idGradiente = useId();
 
-  useEffect(() => {
-    if (!abierto) return;
-    setPrimario(normalizarHex(primarioActual, "#1A2A44"));
-    setSecundario(normalizarHex(secundarioActual, "#F97316"));
-  }, [abierto, primarioActual, secundarioActual]);
+  if (
+    prevSync.abierto !== abierto ||
+    prevSync.primarioActual !== primarioActual ||
+    prevSync.secundarioActual !== secundarioActual
+  ) {
+    setPrevSync({ abierto, primarioActual, secundarioActual });
+    if (abierto) {
+      setPrimario(normalizarHex(primarioActual, "#1A2A44"));
+      setSecundario(normalizarHex(secundarioActual, "#F97316"));
+    }
+  }
 
   useEffect(() => {
     if (!abierto) return;

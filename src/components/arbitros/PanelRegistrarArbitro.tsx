@@ -12,7 +12,7 @@ import {
   Award,
   Eye,
   EyeOff,
-  Sparkles,
+  Wand2,
   CheckCircle2,
   AlertCircle,
   Loader2,
@@ -44,18 +44,20 @@ export function PanelRegistrarArbitro({ abierto, onCerrar, niveles }: Props) {
   const [verPassword, setVerPassword] = useState(false);
 
   // Estados de feedback
+  const [prevAbierto, setPrevAbierto] = useState(abierto);
   const [error, setError] = useState<string | null>(null);
   const [creadoExito, setCreadoExito] = useState<{ email: string; pass: string; nombre: string } | null>(null);
   const [copiado, setCopiado] = useState(false);
 
-  // Reset al cerrar
-  useEffect(() => {
+  // Reset al cerrar sin cascading render en useEffect
+  if (prevAbierto !== abierto) {
+    setPrevAbierto(abierto);
     if (!abierto) {
       setError(null);
       setCreadoExito(null);
       setCopiado(false);
     }
-  }, [abierto]);
+  }
 
   // Tecla Escape para cerrar
   useEffect(() => {
@@ -357,7 +359,7 @@ export function PanelRegistrarArbitro({ abierto, onCerrar, niveles }: Props) {
                   onClick={generarPassword}
                   className="text-[10px] font-bold text-[#F97316] hover:underline flex items-center gap-1"
                 >
-                  <Sparkles className="w-3 h-3" />
+                  <Wand2 className="w-3 h-3" />
                   Generar contraseña
                 </button>
               </div>

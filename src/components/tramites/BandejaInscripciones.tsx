@@ -14,14 +14,24 @@ import {
   Clock,
   CheckCircle2,
   UserCheck,
+  DollarSign,
+  Receipt,
+  X,
+  CreditCard,
 } from "lucide-react";
 import type {
   BandejaInscripcionesData,
   InscripcionJugadorTramite,
 } from "@/lib/actions/tramites.actions";
-import { cambiarEstadoInscripcionJugador } from "@/lib/actions/tramites.actions";
+import {
+  cambiarEstadoInscripcionJugador,
+  resolverInscripcionConTesoreriaAction,
+} from "@/lib/actions/tramites.actions";
 import { obtenerUrlDocumento } from "@/lib/actions/documentos.actions";
 import { DOCUMENTOS_INSCRIPCION, calcularEdad } from "@/lib/core/rules/jugadoresRules";
+import { formatoPesos } from "@/lib/core/tesoreria/money";
+import { InputPesosAr } from "@/components/tesoreria/InputPesosAr";
+import Link from "next/link";
 
 type FiltroTab = "todos" | "pendiente" | "en_deuda" | "activo" | "denegado";
 
@@ -36,6 +46,79 @@ export function BandejaInscripciones({ data }: { data: BandejaInscripcionesData 
   const [mensaje, setMensaje] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [, startTransition] = useTransition();
+
+  // Modal de resolución financiera y habilitación (para futuras inscripciones con arancel)
+  const [modalJugador, setModalJugador] = useState<InscripcionJugadorTramite | null>(null);
+  const [montoCobrar, setMontoCobrar] = useState<number>(0);
+  const [metodoCobro, setMetodoCobro] = useState<"transferencia" | "efectivo" | "deposito">(
+    "transferencia"
+  );
+  const [origenCobro, setOrigenCobro] = useState<
+    "club_comprobante" | "caja_presencial" | "conciliacion_bancaria"
+  >("club_comprobante");
+  const [fechaVencSaldo, setFechaVencSaldo] = useState<string>("");
+  const [motivoResolucion, setMotivoResolucion] = useState<string>("");
+  const [errorModal, setErrorModal] = useState<string | null>(null);
+
+  function abrirModalGestionTesoreria(item: InscripcionJugadorTramite) {
+    setErrorModal(null);
+    setError(null);
+    setMensaje(null);
+    setModalJugador(item);
+    // Si ya tiene cargo generado, sugerir 0 (o puede elegir cobrar el saldo restante);
+    // si es primera revisión sin cargo aún, pre-cargar el monto informado por el club.
+    const sugerido = item.inscripcionChargeId
+      ? 0
+      : Math.min(item.saldoPendiente, item.inscripcionMontoInformado || 0);
+    setMontoCobrar(sugerido);
+    setMetodoCobro("transferencia");
+    setOrigenCobro(item.documents.comprobante_federacion ? "club_comprobante" : "caja_presencial");
+    setFechaVencSaldo("");
+    setMotivoResolucion("");
+  }
+
+  function ejecutarResolucionConTesoreria(
+    nuevoEstado: "activo" | "en_deuda" | "pendiente"
+  ) {
+    if (!modalJugador) return;
+    setErrorModal(null);
+    setProcesandoId(modalJugador.playerId);
+
+    startTransition(async () => {
+      const res = await resolverInscripcionConTesoreriaAction({
+        playerId: modalJugador.playerId,
+        nuevoEstado,
+        montoCobrarAhora: montoCobrar,
+        generarCargoPendiente: true,
+        metodo: metodoCobro,
+        origenCobro,
+        fechaVencimiento: fechaVencSaldo || null,
+        motivo: motivoResolucion || undefined,
+      });
+      setProcesandoId(null);
+
+      if (!res.ok) {
+        setErrorModal(res.error ?? "No se pudo procesar la resolución.");
+        return;
+      }
+
+      const reciboTxt = res.recibo ? ` · Recibo ${res.recibo}` : "";
+      const saldoTxt =
+        res.saldoRestante && res.saldoRestante > 0
+          ? ` · Saldo pendiente: ${formatoPesos(res.saldoRestante)}`
+          : "";
+      const etiquetaEstado =
+        nuevoEstado === "activo"
+          ? "aprobado (Activo)"
+          : nuevoEstado === "en_deuda"
+            ? "habilitado en deuda"
+            : "mantenido en revisión (cargo generado)";
+
+      setMensaje(`✅ ${modalJugador.nombreCompleto} fue ${etiquetaEstado}${reciboTxt}${saldoTxt}.`);
+      setModalJugador(null);
+      router.refresh();
+    });
+  }
 
   const filtradas = useMemo(() => {
     const q = busqueda.trim().toLowerCase();
@@ -397,6 +480,71 @@ export function BandejaInscripciones({ data }: { data: BandejaInscripcionesData 
                   </div>
                 </div>
 
+                {/* Bloque Financiero y Tesorería (solo inscripciones con arancel configurado) */}
+                {item.inscripcionArancel !== null && item.inscripcionArancel > 0 && (
+                  <div className="bg-orange-50/50 border border-orange-200/80 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-3 text-xs">
+                      <span className="inline-flex items-center gap-1.5 font-black text-[#1A2A44]">
+                        <DollarSign className="w-4 h-4 text-[#F97316]" />
+                        Arancel {item.categoriaNombre}:{" "}
+                        <span className="font-mono">{formatoPesos(item.inscripcionArancel)}</span>
+                      </span>
+
+                      {!item.inscripcionChargeId && item.inscripcionMontoInformado > 0 && (
+                        <span className="px-2 py-0.5 rounded-md bg-white border border-orange-200 text-orange-900 font-semibold text-[11px]">
+                          Informado por club:{" "}
+                          <b className="font-mono">{formatoPesos(item.inscripcionMontoInformado)}</b>
+                        </span>
+                      )}
+
+                      {item.inscripcionChargeId && (
+                        <span className="px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-900 font-semibold text-[11px] inline-flex items-center gap-1">
+                          <Receipt className="w-3 h-3" />
+                          Cobrado en Tesorería:{" "}
+                          <b className="font-mono">{formatoPesos(item.pagadoTesoreria)}</b>
+                          {item.ultimoRecibo && (
+                            <span className="text-[10px] text-emerald-700">
+                              ({item.ultimoRecibo})
+                            </span>
+                          )}
+                        </span>
+                      )}
+
+                      {item.enRevisionTesoreria > 0 && (
+                        <span className="px-2 py-0.5 rounded-md bg-amber-100 border border-amber-200 text-amber-900 font-bold text-[11px]">
+                          Comprobante en revisión Tesorería:{" "}
+                          {formatoPesos(item.enRevisionTesoreria)}
+                        </span>
+                      )}
+
+                      <span
+                        className={`px-2.5 py-0.5 rounded-md font-mono font-black text-[11px] border ${
+                          item.saldoPendiente === 0 && item.inscripcionChargeId
+                            ? "bg-emerald-100 text-emerald-800 border-emerald-200"
+                            : "bg-amber-100 text-amber-900 border-amber-200"
+                        }`}
+                      >
+                        {item.saldoPendiente === 0 && item.inscripcionChargeId
+                          ? "Saldado ($ 0)"
+                          : `Saldo pendiente: ${formatoPesos(
+                              item.inscripcionChargeId
+                                ? item.saldoPendiente
+                                : item.inscripcionArancel
+                            )}`}
+                      </span>
+                    </div>
+
+                    {item.inscripcionChargeId && (
+                      <Link
+                        href="/admin/tesoreria"
+                        className="text-[11px] font-bold text-[#F97316] hover:underline flex items-center gap-1"
+                      >
+                        Ver en Tesorería <ExternalLink className="w-3 h-3" />
+                      </Link>
+                    )}
+                  </div>
+                )}
+
                 {/* Acciones de la administración */}
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                   <div className="text-xs text-slate-500">
@@ -409,7 +557,7 @@ export function BandejaInscripciones({ data }: { data: BandejaInscripcionesData 
                     {item.status === "en_deuda" && (
                       <span className="text-orange-800 font-semibold flex items-center gap-1.5">
                         <AlertTriangle className="w-4 h-4 text-orange-600" />
-                        Habilitado temporalmente en planillas hasta que se cierre el período de inscripción.
+                        Habilitado con deuda: puede formar parte del plantel en encuentros mientras salda el cargo.
                       </span>
                     )}
                     {item.status === "activo" && (
@@ -426,56 +574,412 @@ export function BandejaInscripciones({ data }: { data: BandejaInscripcionesData 
                     )}
                   </div>
 
-                  <div className="flex items-center gap-2">
-                    {/* Botón Aprobar */}
-                    <button
-                      type="button"
-                      disabled={esProcesando || item.status === "activo"}
-                      onClick={() => handleCambiarEstado(item, "activo")}
-                      className={`px-3 py-1.5 rounded-xl font-bold text-xs flex items-center gap-1.5 transition ${item.status === "activo"
-                          ? "bg-green-100 text-green-800 border border-green-300 opacity-60 cursor-default"
-                          : "bg-green-600 hover:bg-green-700 text-white shadow-sm hover:shadow"
-                        }`}
-                      title="Aprobar jugador para que pueda jugar en planillas"
-                    >
-                      <CheckCircle className="w-3.5 h-3.5" />
-                      {item.status === "activo" ? "Aprobado" : "Aprobar"}
-                    </button>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {item.inscripcionArancel !== null && item.inscripcionArancel > 0 ? (
+                      <>
+                        {/* Botón unificado de Tesorería + Habilitación para futuras inscripciones */}
+                        <button
+                          type="button"
+                          disabled={esProcesando}
+                          onClick={() => abrirModalGestionTesoreria(item)}
+                          className="px-3.5 py-1.5 rounded-xl font-bold text-xs flex items-center gap-1.5 bg-[#1A2A44] hover:bg-[#1A2A44]/90 text-white shadow-sm transition"
+                          title="Registrar cobro, generar cargo por saldo pendiente y definir habilitación"
+                        >
+                          <CreditCard className="w-3.5 h-3.5 text-[#F97316]" />
+                          {item.saldoPendiente > 0 || !item.inscripcionChargeId
+                            ? "Gestionar cobro y habilitar"
+                            : item.status === "activo"
+                              ? "Ver cobro"
+                              : "Aprobar (Saldado)"}
+                        </button>
 
-                    {/* Botón En deuda */}
-                    <button
-                      type="button"
-                      disabled={esProcesando || item.status === "en_deuda"}
-                      onClick={() => handleCambiarEstado(item, "en_deuda")}
-                      className={`px-3 py-1.5 rounded-xl font-bold text-xs flex items-center gap-1.5 transition ${item.status === "en_deuda"
-                          ? "bg-orange-100 text-orange-900 border border-orange-300 opacity-60 cursor-default"
-                          : "bg-orange-500 hover:bg-orange-600 text-white shadow-sm hover:shadow"
-                        }`}
-                      title="Habilitar temporalmente con deuda hasta el cierre del período"
-                    >
-                      <AlertTriangle className="w-3.5 h-3.5" />
-                      {item.status === "en_deuda" ? "En deuda" : "Colocar en deuda"}
-                    </button>
+                        <button
+                          type="button"
+                          disabled={esProcesando || item.status === "denegado"}
+                          onClick={() => handleCambiarEstado(item, "denegado")}
+                          className={`px-3 py-1.5 rounded-xl font-bold text-xs flex items-center gap-1.5 transition ${
+                            item.status === "denegado"
+                              ? "bg-red-100 text-red-800 border border-red-300 opacity-60 cursor-default"
+                              : "bg-red-600 hover:bg-red-700 text-white shadow-sm hover:shadow"
+                          }`}
+                          title="Denegar inscripción del jugador (no podrá jugar)"
+                        >
+                          <XCircle className="w-3.5 h-3.5" />
+                          {item.status === "denegado" ? "Denegado" : "Denegar"}
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        {/* Jugadores históricos o categorías sin arancel: flujo directo */}
+                        <button
+                          type="button"
+                          disabled={esProcesando || item.status === "activo"}
+                          onClick={() => handleCambiarEstado(item, "activo")}
+                          className={`px-3 py-1.5 rounded-xl font-bold text-xs flex items-center gap-1.5 transition ${
+                            item.status === "activo"
+                              ? "bg-green-100 text-green-800 border border-green-300 opacity-60 cursor-default"
+                              : "bg-green-600 hover:bg-green-700 text-white shadow-sm hover:shadow"
+                          }`}
+                          title="Aprobar jugador para que pueda jugar en planillas"
+                        >
+                          <CheckCircle className="w-3.5 h-3.5" />
+                          {item.status === "activo" ? "Aprobado" : "Aprobar"}
+                        </button>
 
-                    {/* Botón Denegar */}
-                    <button
-                      type="button"
-                      disabled={esProcesando || item.status === "denegado"}
-                      onClick={() => handleCambiarEstado(item, "denegado")}
-                      className={`px-3 py-1.5 rounded-xl font-bold text-xs flex items-center gap-1.5 transition ${item.status === "denegado"
-                          ? "bg-red-100 text-red-800 border border-red-300 opacity-60 cursor-default"
-                          : "bg-red-600 hover:bg-red-700 text-white shadow-sm hover:shadow"
-                        }`}
-                      title="Denegar inscripción del jugador (no podrá jugar)"
-                    >
-                      <XCircle className="w-3.5 h-3.5" />
-                      {item.status === "denegado" ? "Denegado" : "Denegar"}
-                    </button>
+                        <button
+                          type="button"
+                          disabled={esProcesando || item.status === "en_deuda"}
+                          onClick={() => handleCambiarEstado(item, "en_deuda")}
+                          className={`px-3 py-1.5 rounded-xl font-bold text-xs flex items-center gap-1.5 transition ${
+                            item.status === "en_deuda"
+                              ? "bg-orange-100 text-orange-900 border border-orange-300 opacity-60 cursor-default"
+                              : "bg-orange-500 hover:bg-orange-600 text-white shadow-sm hover:shadow"
+                          }`}
+                          title="Habilitar temporalmente con deuda hasta el cierre del período"
+                        >
+                          <AlertTriangle className="w-3.5 h-3.5" />
+                          {item.status === "en_deuda" ? "En deuda" : "Colocar en deuda"}
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={esProcesando || item.status === "denegado"}
+                          onClick={() => handleCambiarEstado(item, "denegado")}
+                          className={`px-3 py-1.5 rounded-xl font-bold text-xs flex items-center gap-1.5 transition ${
+                            item.status === "denegado"
+                              ? "bg-red-100 text-red-800 border border-red-300 opacity-60 cursor-default"
+                              : "bg-red-600 hover:bg-red-700 text-white shadow-sm hover:shadow"
+                          }`}
+                          title="Denegar inscripción del jugador (no podrá jugar)"
+                        >
+                          <XCircle className="w-3.5 h-3.5" />
+                          {item.status === "denegado" ? "Denegado" : "Denegar"}
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Modal de Cobro en Tesorería + Habilitación FVF */}
+      {modalJugador && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Gestionar cobro y habilitación del jugador"
+        >
+          <div className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 flex flex-col gap-4 max-h-[92vh] overflow-y-auto">
+            <div className="flex items-start justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-[#F97316]/10 text-[#F97316] flex items-center justify-center shrink-0">
+                  <CreditCard className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-serif text-lg font-black text-[#1A2A44]">
+                    {modalJugador.nombreCompleto}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {modalJugador.clubNombre} · {modalJugador.categoriaNombre} · DNI{" "}
+                    {modalJugador.dni}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalJugador(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
+                aria-label="Cerrar"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Resumen económico */}
+            {(() => {
+              const arancel = modalJugador.inscripcionArancel ?? 0;
+              const yaPagado = modalJugador.pagadoTesoreria;
+              const pendienteAntes = modalJugador.inscripcionChargeId
+                ? modalJugador.saldoPendiente
+                : arancel;
+              const saldoLuego = Math.max(
+                0,
+                Math.round((pendienteAntes - montoCobrar) * 100) / 100
+              );
+              const cargandoEste = procesandoId === modalJugador.playerId;
+
+              return (
+                <>
+                  <div className="grid grid-cols-3 gap-2 text-center">
+                    <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5">
+                      <span className="text-[10px] font-bold text-slate-500 uppercase block">
+                        Arancel
+                      </span>
+                      <span className="text-sm font-mono font-black text-[#1A2A44]">
+                        {formatoPesos(arancel)}
+                      </span>
+                    </div>
+                    <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-2.5">
+                      <span className="text-[10px] font-bold text-emerald-700 uppercase block">
+                        Ya en Tesorería
+                      </span>
+                      <span className="text-sm font-mono font-black text-emerald-800">
+                        {formatoPesos(yaPagado)}
+                      </span>
+                    </div>
+                    <div className="bg-amber-50 border border-amber-200 rounded-xl p-2.5">
+                      <span className="text-[10px] font-bold text-amber-800 uppercase block">
+                        Saldo actual
+                      </span>
+                      <span className="text-sm font-mono font-black text-amber-900">
+                        {formatoPesos(pendienteAntes)}
+                      </span>
+                    </div>
+                  </div>
+
+                  {!modalJugador.inscripcionChargeId &&
+                    modalJugador.inscripcionMontoInformado > 0 && (
+                      <div className="bg-blue-50 border border-blue-200 rounded-xl px-3.5 py-2.5 text-xs text-blue-900 flex items-center justify-between gap-2">
+                        <span>
+                          El club informó haber abonado{" "}
+                          <b className="font-mono">
+                            {formatoPesos(modalJugador.inscripcionMontoInformado)}
+                          </b>{" "}
+                          al inscribirlo.
+                        </span>
+                        {modalJugador.documents.comprobante_federacion && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleVerDocumento(
+                                modalJugador.documents.comprobante_federacion,
+                                "comprobante_federacion",
+                                modalJugador.playerId
+                              )
+                            }
+                            className="text-[11px] font-bold text-blue-800 underline shrink-0"
+                          >
+                            Ver comprobante
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                  {pendienteAntes > 0 && (
+                    <>
+                      <div className="flex flex-col gap-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="text-xs font-bold text-slate-700">
+                            Monto cobrado a registrar ahora en Tesorería
+                          </label>
+                          <div className="flex gap-1">
+                            <button
+                              type="button"
+                              onClick={() => setMontoCobrar(pendienteAntes)}
+                              className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 hover:bg-emerald-200"
+                            >
+                              Todo ({formatoPesos(pendienteAntes)})
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setMontoCobrar(0)}
+                              className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700 hover:bg-slate-200"
+                            >
+                              $ 0 (solo cargo)
+                            </button>
+                          </div>
+                        </div>
+                        <InputPesosAr
+                          name="monto_cobrar_tramite"
+                          value={montoCobrar}
+                          onChange={setMontoCobrar}
+                          min={0}
+                          max={pendienteAntes}
+                          placeholder="Ej: 15.000"
+                        />
+                      </div>
+
+                      {montoCobrar > 0 && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div className="flex flex-col gap-1">
+                            <label className="text-[11px] font-bold text-slate-600">
+                              Medio de pago
+                            </label>
+                            <select
+                              value={metodoCobro}
+                              onChange={(e) =>
+                                setMetodoCobro(
+                                  e.target.value as "transferencia" | "efectivo" | "deposito"
+                                )
+                              }
+                              className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-[#1A2A44]"
+                            >
+                              <option value="transferencia">Transferencia bancaria</option>
+                              <option value="efectivo">Efectivo</option>
+                              <option value="deposito">Depósito bancario</option>
+                            </select>
+                          </div>
+
+                          <div className="flex flex-col gap-1">
+                            <label className="text-[11px] font-bold text-slate-600">
+                              Origen en Tesorería
+                            </label>
+                            <select
+                              value={origenCobro}
+                              onChange={(e) =>
+                                setOrigenCobro(
+                                  e.target.value as
+                                    | "club_comprobante"
+                                    | "caja_presencial"
+                                    | "conciliacion_bancaria"
+                                )
+                              }
+                              className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-[#1A2A44]"
+                            >
+                              <option value="club_comprobante">Comprobante del club</option>
+                              <option value="caja_presencial">Caja presencial FVF</option>
+                              <option value="conciliacion_bancaria">Conciliación bancaria</option>
+                            </select>
+                          </div>
+                        </div>
+                      )}
+
+                      {saldoLuego > 0 && !modalJugador.inscripcionChargeId && (
+                        <div className="flex flex-col gap-1">
+                          <label className="text-[11px] font-bold text-slate-600">
+                            Fecha límite para abonar el saldo restante (opcional)
+                          </label>
+                          <input
+                            type="date"
+                            value={fechaVencSaldo}
+                            onChange={(e) => setFechaVencSaldo(e.target.value)}
+                            className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-[#1A2A44]"
+                          />
+                        </div>
+                      )}
+                    </>
+                  )}
+
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[11px] font-bold text-slate-600">
+                      Observación interna / para el club (opcional)
+                    </label>
+                    <input
+                      type="text"
+                      value={motivoResolucion}
+                      onChange={(e) => setMotivoResolucion(e.target.value)}
+                      placeholder="Ej: 1er pago verificado; saldo pendiente para 2da cuota."
+                      className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-[#1A2A44]"
+                    />
+                  </div>
+
+                  {/* Previsualización clara del efecto en Tesorería y habilitación */}
+                  <div
+                    className={`rounded-2xl p-3.5 border text-xs leading-relaxed ${
+                      saldoLuego === 0
+                        ? "bg-emerald-50 border-emerald-200 text-emerald-950"
+                        : "bg-orange-50 border-orange-200 text-orange-950"
+                    }`}
+                  >
+                    <p className="font-bold">
+                      {saldoLuego === 0
+                        ? "✓ Saldo restante luego de esta operación: $ 0 (Saldado)"
+                        : `⚠️ Saldo pendiente luego de esta operación: ${formatoPesos(saldoLuego)}`}
+                    </p>
+                    <p className="text-[11px] mt-1 opacity-90">
+                      {montoCobrar > 0
+                        ? `Se emitirá un recibo oficial en Tesorería por ${formatoPesos(montoCobrar)}${
+                            saldoLuego > 0
+                              ? ` y quedará generado el cargo por los ${formatoPesos(
+                                  saldoLuego
+                                )} restantes para que el club lo pague desde Finanzas.`
+                              : "."
+                          }`
+                        : saldoLuego > 0 && !modalJugador.inscripcionChargeId
+                          ? `Se generará el cargo en Tesorería por ${formatoPesos(
+                              saldoLuego
+                            )} para que el club pueda abonarlo desde Finanzas.`
+                          : "Solo se actualizará el estado reglamentario del jugador."}
+                    </p>
+                  </div>
+
+                  {errorModal && (
+                    <div className="p-3 bg-red-50 border border-red-200 text-red-800 rounded-xl text-xs font-bold">
+                      {errorModal}
+                    </div>
+                  )}
+
+                  {/* Acciones de confirmación */}
+                  <div className="flex flex-col gap-2 pt-2 border-t border-slate-100">
+                    {saldoLuego === 0 ? (
+                      <button
+                        type="button"
+                        disabled={cargandoEste}
+                        onClick={() => ejecutarResolucionConTesoreria("activo")}
+                        className="w-full py-2.5 px-4 rounded-xl bg-green-600 hover:bg-green-700 text-white text-xs font-black transition flex items-center justify-center gap-2 disabled:opacity-60"
+                      >
+                        {cargandoEste ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <CheckCircle className="w-4 h-4" />
+                        )}
+                        {montoCobrar > 0
+                          ? `Registrar cobro (${formatoPesos(montoCobrar)}) y Aprobar Activo`
+                          : "Aprobar Jugador (Activo)"}
+                      </button>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          disabled={cargandoEste}
+                          onClick={() => ejecutarResolucionConTesoreria("en_deuda")}
+                          className="w-full py-2.5 px-4 rounded-xl bg-[#F97316] hover:bg-[#ea6a0a] text-white text-xs font-black transition flex items-center justify-center gap-2 disabled:opacity-60"
+                        >
+                          {cargandoEste ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <AlertTriangle className="w-4 h-4" />
+                          )}
+                          {montoCobrar > 0
+                            ? `Registrar cobro (${formatoPesos(
+                                montoCobrar
+                              )}) + Cargo saldo y Habilitar CON DEUDA`
+                            : "Generar cargo en Tesorería y Habilitar CON DEUDA (Puede jugar)"}
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={cargandoEste}
+                          onClick={() => ejecutarResolucionConTesoreria("pendiente")}
+                          className="w-full py-2 px-4 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 text-xs font-bold transition flex items-center justify-center gap-2 disabled:opacity-60"
+                        >
+                          <Clock className="w-4 h-4" />
+                          {montoCobrar > 0
+                            ? `Registrar cobro (${formatoPesos(
+                                montoCobrar
+                              )}) + Cargo, pero mantener PENDIENTE (No juega aún)`
+                            : "Generar cargo en Tesorería y mantener PENDIENTE (No juega aún)"}
+                        </button>
+                      </>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={cargandoEste}
+                      onClick={() => setModalJugador(null)}
+                      className="w-full py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 transition"
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                </>
+              );
+            })()}
+          </div>
         </div>
       )}
     </div>

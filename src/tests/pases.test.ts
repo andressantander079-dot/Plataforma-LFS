@@ -18,6 +18,14 @@ import {
   IdSchema,
   feePaseADb,
   ventanaADb,
+  TIPO_MENSAJE_LINK_FIRMA,
+  HORAS_VIGENCIA_FIRMA,
+  construirRutaFirmaPase,
+  construirUrlFirmaPase,
+  construirMetadataLinkFirma,
+  leerMetadataLinkFirma,
+  construirMensajeLinkFirmaClubDestino,
+  construirMensajeLinkFirmaAdmin,
   type EstadoPase,
   type PlayerStatus,
   type CategoriaElegibilidad,
@@ -556,5 +564,125 @@ describe("IdSchema", () => {
     expect(IdSchema.safeParse(UUID_OK).success).toBe(true);
     expect(IdSchema.safeParse("123").success).toBe(false);
     expect(IdSchema.safeParse("").success).toBe(false);
+  });
+});
+
+describe("Pases — link de firma online y mensajes por Mensajería", () => {
+  const TOKEN = "11111111-2222-4333-8444-555555555555";
+  const TRANSFER_ID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+  const datosBase = {
+    transferId: TRANSFER_ID,
+    firmaToken: TOKEN,
+    origin: "https://fvf.ushuaia.app/",
+    jugador: "Pérez, Juan",
+    clubOrigen: "Club Los Ñires",
+    clubDestino: "Club Andino",
+    tipoPase: "definitivo" as const,
+  };
+
+  it("construirRutaFirmaPase arma la ruta pública /firmar-pase/<token>", () => {
+    expect(construirRutaFirmaPase(TOKEN)).toBe(`/firmar-pase/${TOKEN}`);
+    expect(construirRutaFirmaPase(`  ${TOKEN}  `)).toBe(`/firmar-pase/${TOKEN}`);
+  });
+
+  it("construirUrlFirmaPase antepone origin válido y cae a ruta relativa sin origin", () => {
+    expect(construirUrlFirmaPase(TOKEN, "https://fvf.ushuaia.app/")).toBe(
+      `https://fvf.ushuaia.app/firmar-pase/${TOKEN}`
+    );
+    expect(construirUrlFirmaPase(TOKEN, "http://localhost:3000")).toBe(
+      `http://localhost:3000/firmar-pase/${TOKEN}`
+    );
+    expect(construirUrlFirmaPase(TOKEN, null)).toBe(`/firmar-pase/${TOKEN}`);
+    expect(construirUrlFirmaPase(TOKEN, "")).toBe(`/firmar-pase/${TOKEN}`);
+    expect(construirUrlFirmaPase(TOKEN, "javascript:alert(1)")).toBe(`/firmar-pase/${TOKEN}`);
+  });
+
+  it("construirMetadataLinkFirma genera exactamente el contrato esperado por UI y Mensajería", () => {
+    const meta = construirMetadataLinkFirma(datosBase);
+    expect(meta).toEqual({
+      tipo: TIPO_MENSAJE_LINK_FIRMA,
+      transfer_id: TRANSFER_ID,
+      firma_token: TOKEN,
+      firma_url: `https://fvf.ushuaia.app/firmar-pase/${TOKEN}`,
+      jugador: "Pérez, Juan",
+      club_origen: "Club Los Ñires",
+      club_destino: "Club Andino",
+      vence_horas: HORAS_VIGENCIA_FIRMA,
+    });
+  });
+
+  it("leerMetadataLinkFirma parsea metadata válida y rechaza otros tipos", () => {
+    const meta = construirMetadataLinkFirma(datosBase);
+    expect(leerMetadataLinkFirma(meta)).toEqual(meta);
+    expect(leerMetadataLinkFirma({ tipo: "comunicado", asunto: "Hola" })).toBeNull();
+    expect(leerMetadataLinkFirma(null)).toBeNull();
+    expect(leerMetadataLinkFirma([])).toBeNull();
+
+    // Si falta firma_url pero hay firma_token, la reconstruye como ruta relativa
+    const parcial = leerMetadataLinkFirma({
+      tipo: TIPO_MENSAJE_LINK_FIRMA,
+      transfer_id: TRANSFER_ID,
+      firma_token: TOKEN,
+      jugador: "Pérez, Juan",
+    });
+    expect(parcial?.firma_url).toBe(`/firmar-pase/${TOKEN}`);
+    expect(parcial?.vence_horas).toBe(72);
+  });
+
+  it("construirMensajeLinkFirmaClubDestino incluye link directo, vigencia y variantes", () => {
+    const url = `https://fvf.ushuaia.app/firmar-pase/${TOKEN}`;
+
+    const aprob = construirMensajeLinkFirmaClubDestino({ ...datosBase, motivo: "aprobacion" });
+    expect(aprob).toContain(url);
+    expect(aprob).toContain("Club Los Ñires");
+    expect(aprob).toContain("Pérez, Juan");
+    expect(aprob).toContain("72 hs");
+
+    const regen = construirMensajeLinkFirmaClubDestino({ ...datosBase, motivo: "regeneracion" });
+    expect(regen).toContain("NUEVO link de firma");
+    expect(regen).toContain(url);
+
+    const record = construirMensajeLinkFirmaClubDestino({
+      ...datosBase,
+      motivo: "recordatorio",
+      tipoPase: "prestamo",
+    });
+    expect(record).toContain("Recordatorio");
+    expect(record).toContain("préstamo");
+    expect(record).toContain(url);
+
+    const destrabe = construirMensajeLinkFirmaClubDestino({ ...datosBase, motivo: "destrabe" });
+    expect(destrabe).toContain("destrabó");
+    expect(destrabe).toContain(url);
+
+    const conDeudaCobrar = construirMensajeLinkFirmaClubDestino({
+      ...datosBase,
+      deuda: { monto: 15000, modo: "cobrar" },
+    });
+    expect(conDeudaCobrar).toContain("abonará junto con el pase");
+
+    const conDeudaBloq = construirMensajeLinkFirmaClubDestino({
+      ...datosBase,
+      deuda: { monto: 20000, modo: "bloqueante" },
+    });
+    expect(conDeudaBloq).toContain("BLOQUEA");
+  });
+
+  it("construirMensajeLinkFirmaAdmin incluye etiqueta de Administración y el mismo link directo", () => {
+    const url = `https://fvf.ushuaia.app/firmar-pase/${TOKEN}`;
+
+    const adminMsg = construirMensajeLinkFirmaAdmin({ ...datosBase, motivo: "aprobacion" });
+    expect(adminMsg).toContain("[LINK DE FIRMA — ADMINISTRACIÓN]");
+    expect(adminMsg).toContain(url);
+    expect(adminMsg).toContain("Club Andino");
+    expect(adminMsg).toContain("Pérez, Juan");
+
+    const adminDeuda = construirMensajeLinkFirmaAdmin({
+      ...datosBase,
+      motivo: "destrabe",
+      deuda: { monto: 10000, modo: "bloqueante" },
+    });
+    expect(adminDeuda).toContain("BLOQUEANTE");
+    expect(adminDeuda).toContain(url);
   });
 });

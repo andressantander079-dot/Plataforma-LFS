@@ -1,8 +1,8 @@
 "use client";
 
-import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Component, useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { Canvas, useFrame } from "@react-three/fiber";
-import { Float, Sparkles, ContactShadows, OrbitControls } from "@react-three/drei";
+import { Float, ContactShadows, OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
 
 /**
@@ -260,13 +260,83 @@ function FallbackEmblemaFvf() {
   );
 }
 
-export default function PelotaVoley3DScene() {
-  const [esDesktopPuntero, setEsDesktopPuntero] = useState(false);
+function ParticulasOrbitales({
+  cantidad,
+  radio,
+  tamano,
+  velocidad,
+  color,
+  opacidad,
+}: {
+  cantidad: number;
+  radio: number;
+  tamano: number;
+  velocidad: number;
+  color: string;
+  opacidad: number;
+}) {
+  const pointsRef = useRef<THREE.Points>(null);
+
+  const geometry = useMemo(() => {
+    const arr = new Float32Array(cantidad * 3);
+    for (let i = 0; i < cantidad; i++) {
+      const t = (i + 0.5) / cantidad;
+      const phi = Math.acos(1 - 2 * t);
+      const theta = Math.PI * (1 + Math.sqrt(5)) * i;
+      const r = radio * (0.65 + 0.35 * (((i * 7) % 11) / 10));
+      arr[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      arr[i * 3 + 1] = r * Math.sin(phi) * Math.sin(theta);
+      arr[i * 3 + 2] = r * Math.cos(phi);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(arr, 3));
+    return geo;
+  }, [cantidad, radio]);
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    setEsDesktopPuntero(window.matchMedia("(hover: hover) and (pointer: fine)").matches);
-  }, []);
+    return () => {
+      geometry.dispose();
+    };
+  }, [geometry]);
+
+  useFrame((_, delta) => {
+    if (!pointsRef.current) return;
+    pointsRef.current.rotation.y += delta * velocidad * 0.28;
+    pointsRef.current.rotation.x += delta * velocidad * 0.1;
+  });
+
+  return (
+    <points ref={pointsRef} geometry={geometry}>
+      <pointsMaterial
+        color={color}
+        size={tamano}
+        sizeAttenuation
+        transparent
+        opacity={opacidad}
+        depthWrite={false}
+      />
+    </points>
+  );
+}
+
+function suscribirMediaQuery(cb: () => void) {
+  if (typeof window === "undefined") return () => {};
+  const mq = window.matchMedia("(hover: hover) and (pointer: fine)");
+  mq.addEventListener("change", cb);
+  return () => mq.removeEventListener("change", cb);
+}
+
+function obtenerSnapshotDesktopPuntero() {
+  if (typeof window === "undefined") return false;
+  return window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+}
+
+export default function PelotaVoley3DScene() {
+  const esDesktopPuntero = useSyncExternalStore(
+    suscribirMediaQuery,
+    obtenerSnapshotDesktopPuntero,
+    () => false
+  );
 
   return (
     <WebGLErrorBoundary fallback={<FallbackEmblemaFvf />}>
@@ -290,21 +360,21 @@ export default function PelotaVoley3DScene() {
 
           <PelotaMesh />
 
-          <Sparkles
-            count={esDesktopPuntero ? 45 : 24}
-            scale={5.2}
-            size={2.8}
-            speed={0.45}
+          <ParticulasOrbitales
+            cantidad={esDesktopPuntero ? 45 : 24}
+            radio={2.7}
+            tamano={0.075}
+            velocidad={0.45}
             color="#F97316"
-            opacity={0.65}
+            opacidad={0.7}
           />
-          <Sparkles
-            count={esDesktopPuntero ? 28 : 14}
-            scale={5.8}
-            size={1.9}
-            speed={0.3}
+          <ParticulasOrbitales
+            cantidad={esDesktopPuntero ? 28 : 14}
+            radio={3.0}
+            tamano={0.055}
+            velocidad={0.3}
             color="#E2E8F0"
-            opacity={0.4}
+            opacidad={0.45}
           />
 
           <ContactShadows

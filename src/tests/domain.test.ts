@@ -35,7 +35,7 @@ describe("Pruebas Unitarias del Dominio LFS v3.0", () => {
     it("Debe bloquear y lanzar error si un jugador de nivel superior intenta jugar en una inferior", () => {
       // Primera (Nivel 4) jugando en Sub-14 (Nivel 1)
       expect(() => validateCategoryEligibility(4, 1)).toThrow(
-        "Bloqueo LFS: Un jugador de categoría superior no puede ser alineado en una categoría inferior."
+        "Bloqueo FVF: Un jugador de categoría superior no puede ser alineado en una categoría inferior."
       );
     });
   });

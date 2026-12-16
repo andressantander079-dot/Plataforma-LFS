@@ -56,7 +56,6 @@ export function PlantelClub({
 
   // Métricas rápidas
   const totalJugadores = jugadores.length;
-  const conFichaMedica = jugadores.filter((j) => j.documents.medical).length;
   const listos = jugadores.filter(
     (j) => j.documents.medical && j.documents.ddjj && j.documents.photo
   ).length;
